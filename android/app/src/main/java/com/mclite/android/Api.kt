@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.HttpURLConnection
@@ -12,6 +14,7 @@ import java.net.Socket
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 
 // --------------------------------------------------------------------------- //
 // 网络与数据：只用系统自带的 HttpURLConnection / org.json，零第三方依赖
@@ -147,6 +150,7 @@ object Api {
         val url: String,
         val size: Long,
         val primary: Boolean,
+        val sha1: String = "",
     )
 
     data class ModVersion(
@@ -169,12 +173,14 @@ object Api {
             val fileList = ArrayList<ModFile>()
             for (j in 0 until files.length()) {
                 val f = files.getJSONObject(j)
+                val hashes = f.optJSONObject("hashes")
                 fileList.add(
                     ModFile(
                         name = f.optString("filename"),
                         url = f.optString("url"),
                         size = f.optLong("size"),
                         primary = f.optBoolean("primary"),
+                        sha1 = hashes?.optString("sha1").orEmpty(),
                     )
                 )
             }
@@ -194,6 +200,7 @@ object Api {
 
     data class ServerStatus(
         val version: String,
+        val protocol: Int,
         val online: Int,
         val max: Int,
         val motd: String,
@@ -210,7 +217,9 @@ object Api {
             writeVarInt(hs, 0x00)
             writeVarInt(hs, 47)          // 1.8 协议，任何现代服务端都接受
             writeString(hs, host)
-            writeVarInt(hs, port)
+            // 握手包的 Server Port 是 unsigned short（大端 2 字节），不是 VarInt
+            hs.write((port ushr 8) and 0xFF)
+            hs.write(port and 0xFF)
             writeVarInt(hs, 1)           // status
 
             val out: OutputStream = socket.getOutputStream()
@@ -237,9 +246,10 @@ object Api {
             val json = JSONObject(readString(bis))
             val players = json.optJSONObject("players") ?: JSONObject()
             val ver = json.optJSONObject("version") ?: JSONObject()
-            val motd = flattenDescription(json.opt("description"))
+            val motd = stripColorCodes(flattenDescription(json.opt("description")))
             return ServerStatus(
                 version = ver.optString("name"),
+                protocol = ver.optInt("protocol", -1),
                 online = players.optInt("online"),
                 max = players.optInt("max"),
                 motd = motd.ifEmpty { "（无描述）" },
@@ -247,6 +257,10 @@ object Api {
             )
         }
     }
+
+    /** 去掉 Minecraft MOTD 里的 § 颜色码（§ 后接一个字符），便于纯文本展示。 */
+    fun stripColorCodes(text: String): String =
+        text.replace(Regex("§."), "").replace(Regex("\\u00a7."), "").trim()
 
     private fun flattenDescription(node: Any?): String {
         return when (node) {
@@ -269,6 +283,259 @@ object Api {
             }
             else -> node.toString()
         }
+    }
+
+    // --------------------- 加入卡片解析 / 一致性校验 ----------------------- //
+
+    data class JoinCard(
+        val host: String,
+        val port: Int,
+        val mcVersion: String,
+        val loader: String,
+        val modsHash: String,
+        val onlineMode: Boolean?,
+        val rawAddress: String,
+    )
+
+    data class ConsistencyIssue(
+        val field: String,
+        val local: String,
+        val card: String,
+        val message: String,
+    )
+
+    data class ConsistencyResult(val ok: Boolean, val issues: List<ConsistencyIssue>)
+
+    /** 与桌面版 mclite/online.py normalize_loader 同规则。 */
+    fun normalizeLoader(raw: String?): String {
+        val s = (raw ?: "").trim().lowercase()
+        return when {
+            s.isEmpty() || s.contains("vanilla") || s.contains("原版") ||
+                s.contains("未知") || s == "none" -> "vanilla"
+            s.contains("neoforge") -> "neoforge"
+            s.contains("fabric") -> "fabric"
+            s.contains("forge") -> "forge"
+            s.contains("quilt") -> "quilt"
+            else -> s
+        }
+    }
+
+    private fun afterColon(line: String): String {
+        val a = line.indexOf(':')
+        val c = line.indexOf('：')
+        val idx = when {
+            a < 0 -> c
+            c < 0 -> a
+            else -> minOf(a, c)
+        }
+        if (idx < 0) return ""
+        return line.substring(idx + 1).trim()
+    }
+
+    /**
+     * 容错解析桌面版 v1.9 生成的多行加入卡片，也兼容单行 `IP:端口`。
+     * 解析不出 host:port 时返回 null（调用方提示格式不对）。
+     */
+    fun parseJoinCard(text: String?): JoinCard? {
+        val raw = text?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+
+        val addrMatch = Regex("([A-Za-z0-9][A-Za-z0-9.\\-_]*):(\\d{2,5})").find(raw)
+            ?: return null
+        val host = addrMatch.groupValues[1]
+        val port = addrMatch.groupValues[2].toIntOrNull()?.takeIf { it in 1..65535 } ?: 25565
+
+        var mcVersion = ""
+        var loader = ""
+        var modsHash = ""
+        var onlineMode: Boolean? = null
+
+        raw.lineSequence().forEach { line ->
+            val l = line.trim()
+            when {
+                l.contains("目标版本") -> {
+                    var v = afterColon(l).substringBefore("（").substringBefore("(").trim()
+                    if (v.startsWith("未知") || v.isEmpty()) v = ""
+                    mcVersion = v
+                }
+                l.contains("加载器") -> loader = normalizeLoader(afterColon(l))
+                l.contains("短哈希") || l.contains("模组清单") -> {
+                    val h = Regex("[0-9a-fA-F]{8}").find(afterColon(l))?.value?.lowercase()
+                    modsHash = if (h != null && !afterColon(l).contains("无模组")) h else ""
+                }
+                l.contains("online-mode", ignoreCase = true) || l.contains("离线模式") -> {
+                    val low = l.lowercase()
+                    onlineMode = when {
+                        low.contains("false") -> false
+                        low.contains("true") -> true
+                        else -> null
+                    }
+                }
+            }
+        }
+
+        return JoinCard(
+            host = host,
+            port = port,
+            mcVersion = mcVersion,
+            loader = loader,
+            modsHash = modsHash,
+            onlineMode = onlineMode,
+            rawAddress = "$host:$port",
+        )
+    }
+
+    /** 与桌面版 consistency_check 同规则：任一为空则跳过该项，不臆断。 */
+    fun compareCard(
+        localVersion: String,
+        localLoader: String,
+        localModsHash: String,
+        card: JoinCard,
+    ): ConsistencyResult {
+        val issues = ArrayList<ConsistencyIssue>()
+        val lv = localVersion.trim()
+        val cv = card.mcVersion.trim()
+        if (lv.isNotEmpty() && cv.isNotEmpty() && lv != cv) {
+            issues.add(
+                ConsistencyIssue(
+                    "mc_version", lv, cv,
+                    "MC 版本不一致：本地 $lv / 房间 $cv，连上会被拒绝或崩溃",
+                )
+            )
+        }
+        val ll = normalizeLoader(localLoader)
+        val cl = normalizeLoader(card.loader)
+        if (ll != "vanilla" && cl != "vanilla" && ll != cl) {
+            issues.add(
+                ConsistencyIssue(
+                    "loader", ll, cl,
+                    "加载器不一致：本地 $ll / 房间 $cl，模组无法互通",
+                )
+            )
+        }
+        val lh = localModsHash.trim().lowercase()
+        val ch = card.modsHash.trim().lowercase()
+        if (lh.isNotEmpty() && ch.isNotEmpty() && lh != ch) {
+            issues.add(
+                ConsistencyIssue(
+                    "mods_hash", lh, ch,
+                    "模组清单不一致（短哈希 $lh vs $ch），你俩模组不一样，连上会崩",
+                )
+            )
+        }
+        return ConsistencyResult(issues.isEmpty(), issues)
+    }
+
+    /** 生成可复制/分享的完整加入说明（与桌面卡片字段对齐）。 */
+    fun cardShareText(card: JoinCard): String = buildString {
+        appendLine("【MC Lite 联机加入卡片】")
+        appendLine("服务器地址：${card.rawAddress}")
+        appendLine("目标版本：${card.mcVersion.ifEmpty { "未知（请与房主确认）" }}")
+        appendLine("加载器：${card.loader.ifEmpty { "原版/未知" }}")
+        appendLine("模组清单短哈希：${card.modsHash.ifEmpty { "无模组/未计算" }}")
+        appendLine(
+            "离线模式 online-mode：" + when (card.onlineMode) {
+                true -> "true（正版验证服务器）"
+                false -> "false（离线服，无需正版账号）"
+                null -> "未知"
+            }
+        )
+        appendLine("加入方式：多人游戏 → 添加服务器（或直接连接）→ 粘贴地址 ${card.rawAddress}")
+    }
+
+    // --------------------------- Modrinth 真实下载 -------------------------- //
+
+    data class DownloadResult(
+        val ok: Boolean,
+        val file: File?,
+        val sha1Actual: String,
+        val sha1Expected: String,
+        val message: String,
+        val cancelled: Boolean = false,
+    )
+
+    /**
+     * 流式下载到 dest（先写 .part，成功后原子改名），边下边算 SHA-1。
+     * isCancelled 返回 true 时尽快中止并清理临时文件。
+     */
+    fun downloadFile(
+        url: String,
+        dest: File,
+        expectedSha1: String?,
+        onProgress: (downloaded: Long, total: Long) -> Unit,
+        isCancelled: () -> Boolean,
+    ): DownloadResult {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20000
+                readTimeout = 60000
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", UA)
+                instanceFollowRedirects = true
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                return DownloadResult(false, null, "", expectedSha1.orEmpty(), "HTTP $code")
+            }
+            val total = conn.contentLengthLong
+            dest.parentFile?.mkdirs()
+            val tmp = File(dest.parentFile, dest.name + ".part")
+            var downloaded = 0L
+            val md = MessageDigest.getInstance("SHA-1")
+            var lastCb = 0L
+            conn.inputStream.use { input ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        if (isCancelled()) {
+                            out.flush()
+                            tmp.delete()
+                            return DownloadResult(false, null, "", expectedSha1.orEmpty(), "已取消", cancelled = true)
+                        }
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        md.update(buf, 0, n)
+                        downloaded += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastCb > 200) {
+                            lastCb = now
+                            onProgress(downloaded, total)
+                        }
+                    }
+                }
+            }
+            onProgress(downloaded, total)
+            val actual = md.digest().joinToString("") { "%02x".format(it) }
+            val exp = expectedSha1?.trim().orEmpty().lowercase()
+            if (exp.isNotEmpty() && actual != exp) {
+                tmp.delete()
+                return DownloadResult(false, null, actual, exp, "sha1 校验失败：实际 $actual / 期望 $exp")
+            }
+            if (dest.exists()) dest.delete()
+            if (!tmp.renameTo(dest)) {
+                tmp.copyTo(dest, overwrite = true)
+                tmp.delete()
+            }
+            return DownloadResult(true, dest, actual, exp, "下载完成")
+        } catch (e: Exception) {
+            runCatching {
+                dest.parentFile?.listFiles()?.forEach { f ->
+                    if (f.name.endsWith(".part")) f.delete()
+                }
+            }
+            return DownloadResult(false, null, "", expectedSha1.orEmpty(), "下载失败：${e.message ?: e.javaClass.simpleName}")
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun formatBytes(n: Long): String = when {
+        n >= 1024L * 1024 * 1024 -> "%.2f GB".format(n / 1024.0 / 1024 / 1024)
+        n >= 1024L * 1024 -> "%.1f MB".format(n / 1024.0 / 1024)
+        n >= 1024L -> "%.1f KB".format(n / 1024.0)
+        else -> "$n B"
     }
 
     // ------------------------------ varint --------------------------------- //

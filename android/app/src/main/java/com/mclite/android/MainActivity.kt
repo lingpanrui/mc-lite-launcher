@@ -37,6 +37,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -46,6 +47,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -389,7 +393,7 @@ private fun HomeScreen(onNavigate: (Int) -> Unit) {
 
         SectionCard(
             title = "联机",
-            subtitle = "桌面版开房后给出 bore.pub 地址，这里可以直接检测服务器状态、复制和分享地址",
+            subtitle = "SLP 状态检测 · 解析桌面 v1.9 加入卡片 · 一致性校验 · 复制分享",
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onNavigate(4) }) { Text("联机工具") }
@@ -399,10 +403,16 @@ private fun HomeScreen(onNavigate: (Int) -> Unit) {
         Spacer(Modifier.height(12.dp))
 
         SectionCard(
-            title = "关于",
-            subtitle = "开源 · MIT · 桌面版与安卓版同一仓库",
+            title = "关于 · 安卓端 1.9.0",
+            subtitle = "开源 · MIT · 与桌面版 1.9 对齐 · 配套管理端",
         ) {
             Column {
+                Text(
+                    "MC Lite 安卓端 1.9.0：版本 / 内容 / 联机配套管理端，不内置 JVM；" +
+                        "在手机上真正运行 Java 版需搭配免费的 PojavLauncher / FCL 等运行环境。",
+                    color = TextColor, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(8.dp))
                 Text(
                     if (runner != null) "运行环境已就绪：${runner!!.second} 负责把 Java 版真正跑起来，这里的版本与资源直接对着它用。"
                     else "本应用负责版本、模组光影与联机管理；安卓上跑 Java 版还需要一个免费开源的运行环境（PojavLauncher / Amethyst），装好后这里会自动识别。",
@@ -746,6 +756,76 @@ private fun ModDetailDialog(hit: Api.ModHit, onDismiss: () -> Unit) {
     var loading by remember { mutableStateOf(cache == null) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // 真实下载状态（下载到 getExternalFilesDir("downloads")，免存储权限）
+    val scope = rememberCoroutineScope()
+    var dlBusy by remember { mutableStateOf(false) }
+    var dlProgress by remember { mutableStateOf(0L) }
+    var dlTotal by remember { mutableStateOf(-1L) }
+    var dlStatus by remember { mutableStateOf<String?>(null) }
+    var dlFile by remember { mutableStateOf<File?>(null) }
+    var dlShaOk by remember { mutableStateOf<Boolean?>(null) }
+    val cancelRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+    fun startDownload(v: Api.ModVersion, file: Api.ModFile) {
+        val dir = ctx.getExternalFilesDir("downloads")
+        val safe = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        var dest = File(dir, "${hit.slug}_${v.versionNumber}_$safe")
+        var i = 1
+        while (dest.exists()) {
+            dest = File(dir, "${hit.slug}_${v.versionNumber}_${i}_$safe")
+            i++
+        }
+        cancelRef.set(false)
+        dlBusy = true
+        dlProgress = 0L
+        dlTotal = file.size.takeIf { it > 0 } ?: -1L
+        dlStatus = "准备下载…"
+        dlFile = null
+        dlShaOk = null
+        scope.launch {
+            val res = withContext(Dispatchers.IO) {
+                Api.downloadFile(
+                    file.url, dest, file.sha1,
+                    onProgress = { d, t -> dlProgress = d; dlTotal = t },
+                    isCancelled = { cancelRef.get() },
+                )
+            }
+            dlBusy = false
+            when {
+                res.ok -> {
+                    dlFile = res.file
+                    dlShaOk = true
+                    dlStatus = "已保存并通过 sha1 校验：${res.file!!.absolutePath}"
+                }
+                res.cancelled -> dlStatus = "已取消下载"
+                else -> {
+                    dlShaOk = false
+                    dlStatus = res.message
+                }
+            }
+        }
+    }
+
+    fun openDownloaded(f: File) {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+        val mime = when {
+            f.name.endsWith(".jar", ignoreCase = true) -> "application/java-archive"
+            f.name.endsWith(".zip", ignoreCase = true) -> "application/zip"
+            else -> "application/octet-stream"
+        }
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { ctx.startActivity(intent) }.onFailure { openUrl(ctx, f.absolutePath) }
+    }
+
+    fun shareDownloaded(f: File) {
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+        val intent = Intent(Intent.ACTION_SEND).setType("application/octet-stream")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent.createChooser(intent, "分享下载的文件"))
+    }
+
     LaunchedEffect(hit.id) {
         if (versions.isNotEmpty()) {
             loading = false
@@ -795,13 +875,55 @@ private fun ModDetailDialog(hit: Api.ModHit, onDismiss: () -> Unit) {
                                     TextButton(onClick = { copyText(ctx, file.url, "下载直链") }) {
                                         Text("复制直链", fontSize = 11.sp)
                                     }
-                                    TextButton(onClick = { openUrl(ctx, file.url) }) {
-                                        Text("下载", fontSize = 11.sp)
+                                    TextButton(onClick = { startDownload(v, file) }, enabled = !dlBusy) {
+                                        Text("下载到本机", fontSize = 11.sp)
                                     }
                                 }
                             }
                         }
                         HorizontalDivider(color = Color(0xFF232935))
+                    }
+                }
+
+                if (dlStatus != null) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = Color(0xFF232935))
+                    Spacer(Modifier.height(8.dp))
+                    Text("下载状态", color = TextColor, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    if (dlBusy) {
+                        val total = dlTotal
+                        if (total > 0) {
+                            LinearProgressIndicator(
+                                progress = dlProgress.toFloat() / total,
+                                modifier = Modifier.fillMaxWidth(),
+                                color = Accent,
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Accent)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "${Api.formatBytes(dlProgress)}${if (total > 0) " / ${Api.formatBytes(total)}" else ""}",
+                            color = SubColor, fontSize = 11.sp,
+                        )
+                        TextButton(onClick = { cancelRef.set(true) }) { Text("取消下载", fontSize = 12.sp) }
+                    }
+                    Text(
+                        dlStatus!!,
+                        color = if (dlShaOk == false) Color(0xFFFF8A80) else SubColor,
+                        fontSize = 11.sp,
+                    )
+                    val f = dlFile
+                    if (f != null && dlShaOk == true) {
+                        Spacer(Modifier.height(4.dp))
+                        SelectionContainer {
+                            Text(f.absolutePath, color = Accent, fontSize = 10.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { openDownloaded(f) }) { Text("打开", fontSize = 12.sp) }
+                            TextButton(onClick = { shareDownloaded(f) }) { Text("分享", fontSize = 12.sp) }
+                        }
                     }
                 }
             }
@@ -821,10 +943,23 @@ private fun ModDetailDialog(hit: Api.ModHit, onDismiss: () -> Unit) {
 private fun OnlineScreen() {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    // ① 单地址 SLP 检测
     var address by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<Api.ServerStatus?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    // ② 桌面 v1.9 加入卡片解析
+    var cardText by remember { mutableStateOf("") }
+    var card by remember { mutableStateOf<Api.JoinCard?>(null) }
+    var cardError by remember { mutableStateOf<String?>(null) }
+
+    // ③ 一致性校验（本机目标值）
+    var localVer by rememberSaveable { mutableStateOf("") }
+    var localLoader by rememberSaveable { mutableStateOf("") }
+    var localHash by rememberSaveable { mutableStateOf("") }
+    var consistency by remember { mutableStateOf<Api.ConsistencyResult?>(null) }
 
     fun ping() {
         val text = address.trim()
@@ -844,12 +979,32 @@ private fun OnlineScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-        PageTitle("联机", "检测服务器 · 复制地址 · 分享给朋友")
+    fun parseCard() {
+        val c = Api.parseJoinCard(cardText)
+        if (c == null) {
+            card = null
+            consistency = null
+            cardError = "没识别到 host:端口。请粘贴桌面版生成的完整卡片，或直接粘贴单行 IP:端口。"
+        } else {
+            card = c
+            cardError = null
+            consistency = null
+            address = c.rawAddress
+        }
+    }
 
+    fun runConsistency() {
+        val c = card ?: return
+        consistency = Api.compareCard(localVer, localLoader, localHash, c)
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        PageTitle("联机", "服务器检测 · 加入卡片解析 · 一致性校验 · 复制分享")
+
+        // ① 服务器检测
         SectionCard(
             title = "服务器 / 房间地址",
-            subtitle = "桌面版开房后会给类似 bore.pub:57163 的地址，粘到这里即可检测",
+            subtitle = "输入 host:port（如 mc.hypixel.net:25565）做真实 Server List Ping",
         ) {
             Column {
                 OutlinedTextField(
@@ -857,7 +1012,7 @@ private fun OnlineScreen() {
                     onValueChange = { address = it },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    label = { Text("host:port，例如 bore.pub:57163") },
+                    label = { Text("host:port，例如 mc.hypixel.net:25565") },
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -883,11 +1038,19 @@ private fun OnlineScreen() {
             }
             status != null -> {
                 val s = status!!
-                SectionCard(title = "在线", subtitle = "${s.latencyMs} ms · ${s.version}") {
+                SectionCard(
+                    title = "服务器在线",
+                    subtitle = "${s.latencyMs} ms · ${s.version} · 协议号 ${s.protocol}",
+                ) {
                     Column {
                         Text("玩家：${s.online} / ${s.max}", color = TextColor, fontSize = 14.sp)
                         Spacer(Modifier.height(6.dp))
-                        Text(s.motd, color = SubColor, fontSize = 13.sp)
+                        Text("MOTD：${s.motd}", color = SubColor, fontSize = 13.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { copyText(ctx, address.trim(), "服务器地址") }) { Text("复制地址", fontSize = 12.sp) }
+                            TextButton(onClick = { shareText(ctx, address.trim()) }) { Text("分享", fontSize = 12.sp) }
+                        }
                     }
                 }
             }
@@ -895,19 +1058,157 @@ private fun OnlineScreen() {
 
         Spacer(Modifier.height(12.dp))
 
+        // ② 加入卡片解析
+        SectionCard(
+            title = "粘贴桌面版加入卡片",
+            subtitle = "支持桌面 v1.9 生成的多行完整说明，也兼容单行 IP:端口",
+        ) {
+            Column {
+                OutlinedTextField(
+                    value = cardText,
+                    onValueChange = { cardText = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 4,
+                    label = { Text("把好友发来的卡片全文粘到这里…") },
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { parseCard() }, enabled = cardText.isNotBlank()) { Text("解析卡片") }
+                    TextButton(onClick = {
+                        val c = card
+                        if (c != null) {
+                            address = c.rawAddress
+                            ping()
+                        }
+                    }, enabled = card != null) { Text("填入并检测") }
+                }
+                if (cardError != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(cardError!!, color = Color(0xFFFF8A80), fontSize = 12.sp)
+                }
+                val c = card
+                if (c != null) {
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = Color(0xFF232935))
+                    Spacer(Modifier.height(8.dp))
+                    CardLine("服务器地址", c.rawAddress)
+                    CardLine("目标版本", c.mcVersion.ifEmpty { "未知（请与房主确认）" })
+                    CardLine("加载器", c.loader.ifEmpty { "原版/未知" })
+                    CardLine("模组短哈希", c.modsHash.ifEmpty { "无模组/未计算" })
+                    CardLine(
+                        "online-mode",
+                        when (c.onlineMode) {
+                            true -> "true（正版验证服务器）"
+                            false -> "false（离线服，无需正版账号）"
+                            null -> "未知"
+                        },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { copyText(ctx, Api.cardShareText(c), "加入说明") }) {
+                            Text("复制完整说明", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { shareText(ctx, Api.cardShareText(c)) }) {
+                            Text("分享完整说明", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ③ 一致性校验
+        SectionCard(
+            title = "连接前一致性校验",
+            subtitle = "填本机目标版本 / 加载器 / mods 短哈希，与卡片比对；只提示不阻断",
+        ) {
+            Column {
+                OutlinedTextField(
+                    value = localVer,
+                    onValueChange = { localVer = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("本机 MC 版本，如 1.20.1") },
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = localLoader,
+                    onValueChange = { localLoader = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("本机加载器，如 fabric / forge（可留空）") },
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = localHash,
+                    onValueChange = { localHash = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("本机 mods 短哈希 sha1 前 8 位（可留空）") },
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(onClick = { runConsistency() }, enabled = card != null) { Text("比对一致性") }
+                val r = consistency
+                if (r != null) {
+                    Spacer(Modifier.height(10.dp))
+                    if (r.ok) {
+                        Text("一致 ✓ 版本 / 加载器 / 模组哈希未发现冲突，可以连接。", color = Accent, fontSize = 13.sp)
+                    } else {
+                        Text("不一致 ✗ 连上可能被踢或崩溃，请先对齐：", color = Color(0xFFFF8A80), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        r.issues.forEach { issue ->
+                            Text("· ${issue.message}", color = Color(0xFFFFB4AB), fontSize = 12.sp)
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ④ FCL / 跨启动器指引
+        SectionCard(
+            title = "FCL / 跨启动器加入指引",
+            subtitle = "安卓端照着做即可，HMCL / PCL2 / BHL 同理",
+        ) {
+            Text(
+                "1. 手机与房主电脑连同一 WiFi；异地则双方加入同一免费虚拟局域网" +
+                    "（ZeroTier / Tailscale / Radmin VPN，均免费、无需实名）。\n" +
+                    "2. FCL 里选择与房主完全一致的 MC 版本与加载器（Fabric / Forge），模组也要一致。\n" +
+                    "3. 进入「多人游戏」→「添加服务器」→ 服务器地址填房主给的 IP:端口。\n" +
+                    "4. 房主是离线服（online-mode=false）时，FCL 用离线账号即可进入，无需正版。\n" +
+                    "5. 版本 / 加载器 / 模组不一致会被踢或崩溃，连接前先用上面的一致性校验。\n\n" +
+                    "HMCL / PCL2 / BHL：同样在「多人游戏 → 添加服务器（或直接连接）」填 IP:端口。",
+                color = SubColor, fontSize = 12.sp
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // ⑤ 怎么开房
         SectionCard(
             title = "怎么开房",
             subtitle = "安卓端只做客户端侧；开房需要桌面版 MC Lite 或自建服务器",
         ) {
             Text(
-                "1. 在电脑上打开 MC Lite（桌面版），进游戏后「对局域网开放」\n" +
-                    "2. 启动器识别端口后点「公网联机」，会得到 bore.pub:端口\n" +
-                    "3. 把这个地址发给朋友，在「多人游戏 → 直接连接」里填入\n\n" +
-                    "bore 是免费公共隧道，不需要注册；地址在启动器关闭后失效。",
+                "1. 在电脑上打开 MC Lite（桌面版 v1.9），用集成服务端开房，或进游戏后「对局域网开放」。\n" +
+                    "2. 桌面版会生成加入卡片（含 IP:端口、版本、加载器、mods 短哈希、online-mode）。\n" +
+                    "3. 把卡片全文发到手机，粘到上面的输入框解析，或直接填 IP:端口。\n\n" +
+                    "同 WiFi 用内网 IP；异地用免费虚拟局域网或 bore 公网隧道；bore 不可用时改用虚拟局域网。",
                 color = SubColor, fontSize = 12.sp
             )
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun CardLine(label: String, value: String) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = SubColor, fontSize = 12.sp)
+        Text(value, color = TextColor, fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.End)
     }
 }
