@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "source": "jsdelivr",
+  "channel": "stable",
+  "platform": "desktop",
+  "repo": "lingpanrui/mc-lite-launcher",
+  "version": "1.10.1",
+  "tag": "v1.10.1",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.1",
+  "published_at": "2026-11-29",
+  "notes": "检查更新加固：新增 jsDelivr 国内 CDN 双域名源（四源并发）；修复桌面/安卓 Release 互相抢占 latest；Worker 缓存写入修复",
+  "download": {
+    "name": "MCLite-v2.exe",
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.1/MCLite-v2.exe",
+    "size": 20527480,
+    "sha256": "042a132844286e04b2dc50a314887c644a1eb311a7a91c7825a825cd7759d400"
+  }
+}
