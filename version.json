@@ -4,15 +4,15 @@
   "channel": "stable",
   "platform": "desktop",
   "repo": "lingpanrui/mc-lite-launcher",
-  "version": "1.10.1",
-  "tag": "v1.10.1",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.1",
+  "version": "1.10.2",
+  "tag": "v1.10.2",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.2",
   "published_at": "2026-11-29",
-  "notes": "检查更新加固：新增 jsDelivr 国内 CDN 双域名源（四源并发）；修复桌面/安卓 Release 互相抢占 latest；Worker 缓存写入修复",
+  "notes": "功能投票后端从 Cloudflare Worker 迁到 Supabase：国内可达、免登录免实名；投票改走三个白名单 RPC，表本身对大权限接口全拒；按 Cloudflare 边缘 IP 择优连接并自动重试，实测 12 次拉取全部成功、中位 1.85 秒。票数全部为真实投票，不做任何填充",
   "download": {
     "name": "MCLite-v2.exe",
-    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.1/MCLite-v2.exe",
-    "size": 20527480,
-    "sha256": "042a132844286e04b2dc50a314887c644a1eb311a7a91c7825a825cd7759d400"
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.2/MCLite-v2.exe",
+    "size": 20528384,
+    "sha256": "7c12d1bfd615fe91402d58f764b2b5efecc434b4d9c8e11348f99e9fabe27346"
   }
 }
