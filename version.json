@@ -4,15 +4,15 @@
   "channel": "stable",
   "platform": "desktop",
   "repo": "lingpanrui/mc-lite-launcher",
-  "version": "1.10.3",
-  "tag": "v1.10.3",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.3",
+  "version": "1.10.4",
+  "tag": "v1.10.4",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.4",
   "published_at": "2026-11-29",
-  "notes": "内容页点不开详情的 bug 修好了：整张卡片（图标、标题、简介）都能点开，详情页列出该资源最多 30 个版本，可逐版本下载；投票选项重做，覆盖现有全部功能并新增「启动 Java 服务端」「启动基岩版服务器」共 17 项",
+  "notes": "内容库详情页可点开；版本列表可按任意游戏版本切换（Fabric API 覆盖 1.14 到 26.4，选 26.3 能拿到 12 个构建逐个下载）；投票选项为全部功能 17 项",
   "download": {
     "name": "MCLite-v2.exe",
-    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.3/MCLite-v2.exe",
-    "size": 20529992,
-    "sha256": "1e9046ff99da11a4cd21e3f41f87b001bb907ce5db895f9cee87dbfd2e42394b"
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.4/MCLite-v2.exe",
+    "size": 20533984,
+    "sha256": "0f236a319a71e80d5ac25f47d2f3a5b1a479e1f8a8535d84ab8ff3c98099ae40"
   }
 }
