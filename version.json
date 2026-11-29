@@ -4,15 +4,15 @@
   "channel": "stable",
   "platform": "desktop",
   "repo": "lingpanrui/mc-lite-launcher",
-  "version": "1.10.2",
-  "tag": "v1.10.2",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.2",
+  "version": "1.10.3",
+  "tag": "v1.10.3",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.3",
   "published_at": "2026-11-29",
-  "notes": "功能投票后端从 Cloudflare Worker 迁到 Supabase：国内可达、免登录免实名；投票改走三个白名单 RPC，表本身对大权限接口全拒；按 Cloudflare 边缘 IP 择优连接并自动重试，实测 12 次拉取全部成功、中位 1.85 秒。票数全部为真实投票，不做任何填充",
+  "notes": "内容页点不开详情的 bug 修好了：整张卡片（图标、标题、简介）都能点开，详情页列出该资源最多 30 个版本，可逐版本下载；投票选项重做，覆盖现有全部功能并新增「启动 Java 服务端」「启动基岩版服务器」共 17 项",
   "download": {
     "name": "MCLite-v2.exe",
-    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.2/MCLite-v2.exe",
-    "size": 20528840,
-    "sha256": "b19b0a8a0cf85ff8f23b3b2c854afd5b4b36b8d0d9ccbcea3b3357fa1420aca0"
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.3/MCLite-v2.exe",
+    "size": 20529992,
+    "sha256": "1e9046ff99da11a4cd21e3f41f87b001bb907ce5db895f9cee87dbfd2e42394b"
   }
 }
