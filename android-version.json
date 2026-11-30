@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "platform": "android",
+  "version": "1.10.0",
+  "version_code": 5,
+  "tag": "android-1.10.0",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.10.0",
+  "published_at": "2026-11-30",
+  "notes": "补上功能投票（与桌面版同一张 Supabase 表，17 项功能、每项一票、可随时撤销）和检查更新（安卓端独立更新源，有新版直接在首页提示并跳到下载）",
+  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.10.0/MCLite-android-1.10.0.apk",
+  "size": 10184810,
+  "sha256": "d5f4e6e2d5578d4b3240106ea95336e1591465dad3c02b3da5986f092ffbd88c"
+}
