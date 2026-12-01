@@ -8,6 +8,6 @@
   "published_at": "2026-12-01",
   "notes": "新增模组安装目录与冲突预检（对齐桌面版规则，可一键补装缺失前置）、下载完直接装进 mods、Java 启动记住上次版本",
   "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.0/MCLite-android-1.11.0.apk",
-  "size": 10226026,
-  "sha256": "09d03300fa9266c81ede9bc0d121bfde5eedaf695e03ae597228b9124b02937c"
+  "size": 10226094,
+  "sha256": "201e4ab143f9ce986c24e14e478aff4aa820a44d0b2c65e9145ad36aa7a39421"
 }
