@@ -1,13 +1,13 @@
 {
   "ok": true,
   "platform": "android",
-  "version": "1.11.0",
-  "version_code": 6,
-  "tag": "android-1.11.0",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.11.0",
+  "version": "1.11.1",
+  "version_code": 7,
+  "tag": "android-1.11.1",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.11.1",
   "published_at": "2026-12-01",
-  "notes": "新增模组安装目录与冲突预检（对齐桌面版规则，可一键补装缺失前置）、下载完直接装进 mods、Java 启动记住上次版本",
-  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.0/MCLite-android-1.11.0.apk",
-  "size": 10226094,
-  "sha256": "201e4ab143f9ce986c24e14e478aff4aa820a44d0b2c65e9145ad36aa7a39421"
+  "notes": "首次启动引导：自动检测 JVM/OpenGL 运行环境，没装可一键下载官方 PojavLauncher 并调起系统安装，装好后自动识别；沿用模组安装与冲突预检",
+  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.1/MCLite-android-1.11.1.apk",
+  "size": 10233866,
+  "sha256": "10212d3e6644ad6ae3df0ddf3f626b7f2b4f065e69ee185b2a853c924a38f1ad"
 }
