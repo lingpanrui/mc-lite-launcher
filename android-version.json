@@ -8,6 +8,6 @@
   "published_at": "2026-12-01",
   "notes": "首次启动引导：自动检测 JVM/OpenGL 运行环境，没装可一键下载官方 PojavLauncher 并调起系统安装，装好后自动识别；沿用模组安装与冲突预检",
   "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.1/MCLite-android-1.11.1.apk",
-  "size": 10233866,
-  "sha256": "10212d3e6644ad6ae3df0ddf3f626b7f2b4f065e69ee185b2a853c924a38f1ad"
+  "size": 10234374,
+  "sha256": "098ec336349cee9bd80df07104a15ff9cadcdbd8a81ac3d884434ef8693dcffd"
 }
