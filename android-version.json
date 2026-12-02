@@ -1,13 +1,13 @@
 {
   "ok": true,
   "platform": "android",
-  "version": "1.11.1",
-  "version_code": 7,
-  "tag": "android-1.11.1",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.11.1",
-  "published_at": "2026-12-01",
-  "notes": "首次启动引导：自动检测 JVM/OpenGL 运行环境，没装可一键下载官方 PojavLauncher 并调起系统安装，装好后自动识别；沿用模组安装与冲突预检",
-  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.1/MCLite-android-1.11.1.apk",
-  "size": 10234374,
-  "sha256": "098ec336349cee9bd80df07104a15ff9cadcdbd8a81ac3d884434ef8693dcffd"
+  "version": "1.11.2",
+  "version_code": 8,
+  "tag": "android-1.11.2",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.11.2",
+  "published_at": "2026-12-02",
+  "notes": "一键修复可用：补装前置 / 启用误禁 / 禁用重复与不匹配副本，逐步回显并自动重扫；补装按 MC 版本、加载器、版本范围三重校验",
+  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.2/MCLite-android-1.11.2.apk",
+  "size": 10242598,
+  "sha256": "159cb7787dc3b71de0fe1320c985e6e5fe7a5db4ddc5e0897411b564298d9480"
 }
