@@ -1,13 +1,13 @@
 {
   "ok": true,
   "platform": "android",
-  "version": "1.11.2",
-  "version_code": 8,
-  "tag": "android-1.11.2",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.11.2",
-  "published_at": "2026-12-02",
-  "notes": "一键修复可用：补装前置 / 启用误禁 / 禁用重复与不匹配副本，逐步回显并自动重扫；补装按 MC 版本、加载器、版本范围三重校验",
-  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.2/MCLite-android-1.11.2.apk",
-  "size": 10242598,
-  "sha256": "159cb7787dc3b71de0fe1320c985e6e5fe7a5db4ddc5e0897411b564298d9480"
+  "version": "1.11.3",
+  "version_code": 9,
+  "tag": "android-1.11.3",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.11.3",
+  "published_at": "2026-12-03",
+  "notes": "启动前移：绑定一次运行环境游戏目录，点启动自动把版本 JSON 与客户端 jar 写进 versions/，已存在跳过；三个启动入口统一流程",
+  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.3/MCLite-android-1.11.3.apk",
+  "size": 10253194,
+  "sha256": "d5b18d536490c746e3e47f2c95f654936139eada4ea37d4921aaa130a7d6ac8b"
 }
