@@ -6,8 +6,8 @@
   "tag": "android-1.12.0",
   "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.12.0",
   "published_at": "2026-12-04",
-  "notes": "换底座：Minecraft Java 版在 App 内直接启动，不再需要 PojavLauncher / FCL；品牌、图标、文案全部换成 MC Lite；关于页新增反馈邮箱 3878601790@qq.com；移除夸克网盘推广；更新检查改指向自己的版本表",
+  "notes": "换底座：Minecraft Java 版在 App 内直接启动，不再需要 PojavLauncher / FCL；品牌、图标、文案全部换成 MC Lite；关于页新增反馈邮箱 3878601790@qq.com；移除夸克网盘推广；更新检查改指向自己的版本表并三源回退",
   "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.12.0/MCLite-android-1.12.0.apk",
-  "size": 167451110,
-  "sha256": "8dff38292e696a968153d92683db44950b46bc318b522c75fa689092758c134f"
+  "size": 167451786,
+  "sha256": "c8f8fc8b945e4084cbcef1880ef76ffed7767fb58e21cb184bbb01fd9db01d49"
 }
