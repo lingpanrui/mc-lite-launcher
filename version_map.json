@@ -1,0 +1,38 @@
+[
+  {
+    "type": "release",
+    "versionCode": 10,
+    "versionName": "1.12.0",
+    "date": "2026.12.04",
+    "description": [
+      {
+        "lang": "zh_CN",
+        "text": "1. 换底座：这一版不再靠外部启动器接力，Minecraft Java 版直接在 App 内启动，不用先装 PojavLauncher 或 FCL。\n2. 品牌：包名 com.mclite.android、版本 1.12.0、应用名 MC Lite，配新图标（等距草方块、自适应图标）。\n3. 文案：全部语言包的欢迎语、权限提示、关于页、崩溃提示统一成 MC Lite，中文包里那段 FCL 梗文已删除。\n4. 新增：关于页「反馈邮箱」3878601790@qq.com，点一下直接拉起邮件客户端，没有邮件应用时复制地址到剪贴板。\n5. 清理：移除 FCL 自带的夸克网盘推广弹窗；更新检查改为读取 MC Lite 自己的版本表，不再导向 FCL。\n注意：首次启动需要「所有文件访问权限」，游戏目录在 /storage/emulated/0/FCL/；安装包只支持 arm64-v8a，约 160 MB（内置 ARM 版 JRE 与图形转译层）。"
+      },
+      {
+        "lang": "en",
+        "text": "1. New base: Minecraft Java Edition now launches inside the app itself, no external launcher (PojavLauncher / FCL) needed.\n2. Branding: package com.mclite.android, version 1.12.0, app name MC Lite, new isometric grass-block adaptive icon.\n3. Copy: welcome / permission / about / crash strings unified to MC Lite in every language pack.\n4. New: \"Feedback\" entry in About with the address 3878601790@qq.com; opens the mail app, or copies the address if none is installed.\n5. Cleanup: removed the built-in Quark netdisk promo popup; update check now reads MC Lite's own version map.\nNote: first launch needs All Files Access (game dir is /storage/emulated/0/FCL/); the build is arm64-v8a only, about 160 MB (bundled ARM JRE and graphics translation layer)."
+      }
+    ],
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.12.0/MCLite-android-1.12.0.apk",
+    "netdiskUrl": null
+  },
+  {
+    "type": "release",
+    "versionCode": 9,
+    "versionName": "1.11.3",
+    "date": "2026.12.03",
+    "description": [
+      {
+        "lang": "zh_CN",
+        "text": "启动前移到本地：绑定首次运行时的游戏目录，点启动自动把版本 JSON 与客户端 jar 写进 versions/，已存在则跳过；三个启动入口统一同一流程。"
+      },
+      {
+        "lang": "en",
+        "text": "Pre-launch preparation moved into the app: bind the game directory once, then each launch writes the version JSON and client jar into versions/ automatically and skips existing ones; the three launch entries share one flow."
+      }
+    ],
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.11.3/MCLite-android-1.11.3.apk",
+    "netdiskUrl": null
+  }
+]
