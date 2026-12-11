@@ -44,3 +44,12 @@ android/*.keystore
 # 发布资产与临时日志
 _release/
 android/build-log.txt
+
+# 安卓 FCL 工程签名/本地配置（全模块）
+android/**/*.jks
+android/**/*.keystore
+android/**/*.pepk
+android/**/local.properties
+android/**/build/
+android/**/.gradle/
+android/**/.kotlin/

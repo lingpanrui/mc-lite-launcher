@@ -13,7 +13,7 @@ a 版游戏本身需要的 JDK 由启动器�
 
 > 纯 Pyth
 on 标准库实现，源码无第三方依赖
-；MIT 协议开源。
+；Windows 端与安卓端均以 GPLv3 协议开源（安卓端基于 FCL，同为 GPLv3）。
 
 ## 下载
 
@@ -358,14 +358,14 @@ lite/util.py       配置、HTTP、校验、�
 ��压
 mclite/ui.py         v1 界面（保留
 ：完整安装流程在这里）
-android/   
-          Kotlin + Jetpack Compose 安卓端
+android/
+          FCL 底座安卓工程（GPLv3，Gradle 多模块：FCL / LWJGL / Terracotta / ZipFileSystem）
 
 ```
 
 ## 版权
 
-**MIT License**，著作权�
+**GPLv3 License**，著作权�
 � `lingpanrui`（见 [LICENSE](LICENSE)）。
 
 
@@ -382,7 +382,7 @@ FileDescription | MC Lite 启动器 正式版
 | ProductName / ProductVersion | MC L
 ite / 1.0.0.0 |
 | LegalCopyright | Copyright 
-© 2026 lingpanrui，MIT License |
+© 2026 lingpanrui，GPLv3 License |
 
 ## 参与
 开发
@@ -406,5 +406,6 @@ ite / 1.0.0.0 |
 - 首次启动必须给「所有文件访问权限」：游戏目录是 /storage/emulated/0/FCL/，不走 SAF
 - 模组管理暂时用 FCL 原有能力（按 FCL 目录扫 mods），MC Lite 自己的 SAF 安装与冲突预检尚未移植
 - FCL 采用 GPLv3，本 App 同样以 GPLv3 开源，保留对 Fold Craft Launcher、HMCLCore、PojavLauncher、Boat 的署名
+- 完整工程源码位于本仓库 `android/` 目录（Gradle 多模块：FCL / LWJGL / Terracotta / ZipFileSystem，JDK 17 + Android SDK 34 + NDK 27）；当前发布版本 1.20.2（versionCode 13，armeabi-v7a / arm64-v8a，最低 Android 6.0）。签名 keystore、`local.properties` 与构建产物不入库
 
 > 本文档中「Android 版 1.2.0」一节以及「安卓端跑 Java 版依赖 PojavLauncher / Amethyst」的说明只适用于 1.11.x 及更早，1.12.0 起不再成立。
