@@ -20,22 +20,24 @@ import time
 import uuid
 import zipfile
 
+from . import __version__ as _VER
 from . import util
 
 DEFAULT_ID = "default"
 EXPORT_FORMAT = "mclite-instance"
 EXPORT_VERSION = 1
-LAUNCHER_VERSION = "1.9.0"
+LAUNCHER_VERSION = _VER
 
 INSTANCE_FIELDS = (
     "id", "name", "icon", "game_dir", "java_path", "memory_mb", "width",
-    "height", "jvm_args", "loader_hint", "last_version", "builtin",
+    "height", "jvm_args", "game_args", "fullscreen", "loader_hint",
+    "last_version", "builtin", "group",
 )
 
 # 允许通过 update() 写回的字段及类型
 _INT_FIELDS = ("memory_mb", "width", "height")
 _STR_FIELDS = ("name", "icon", "game_dir", "java_path", "jvm_args",
-               "loader_hint", "last_version")
+               "game_args", "loader_hint", "last_version", "group")
 
 
 # ---------------------------------------------------------------- 基础路径
@@ -62,6 +64,8 @@ def default_instance(cfg):
         "width": int(cfg.get("width") or 854),
         "height": int(cfg.get("height") or 480),
         "jvm_args": cfg.get("jvm_args") or "",
+        "game_args": cfg.get("game_args") or "",
+        "fullscreen": bool(cfg.get("fullscreen")),
         "loader_hint": "",
         "last_version": cfg.get("last_version") or "",
         "builtin": True,
@@ -80,8 +84,11 @@ def _normalize(inst, cfg):
     out["game_dir"] = str(out.get("game_dir") or legacy_game_dir(cfg))
     out["java_path"] = str(out.get("java_path") or "")
     out["jvm_args"] = str(out.get("jvm_args") or "")
+    out["game_args"] = str(out.get("game_args") or "")
+    out["fullscreen"] = bool(out.get("fullscreen"))
     out["loader_hint"] = str(out.get("loader_hint") or "")
     out["last_version"] = str(out.get("last_version") or "")
+    out["group"] = str(out.get("group") or "")
     out["builtin"] = bool(out.get("builtin")) or out["id"] == DEFAULT_ID
     for k in _INT_FIELDS:
         try:
@@ -134,6 +141,8 @@ def _sync_legacy(cfg, inst):
     cfg["width"] = int(inst.get("width") or 854)
     cfg["height"] = int(inst.get("height") or 480)
     cfg["jvm_args"] = inst.get("jvm_args") or ""
+    cfg["game_args"] = inst.get("game_args") or ""
+    cfg["fullscreen"] = bool(inst.get("fullscreen"))
     if inst.get("last_version"):
         cfg["last_version"] = inst["last_version"]
 
@@ -191,7 +200,8 @@ def _new_id():
 
 
 def create(cfg, name, game_dir=None, icon="", java_path="", memory_mb=4096,
-           width=854, height=480, jvm_args="", loader_hint="", switch=True):
+           width=854, height=480, jvm_args="", game_args="", fullscreen=False,
+           loader_hint="", switch=True):
     """新建实例；game_dir 留空则在 instance_root 下自动建独立目录。"""
     migrate(cfg)
     name = str(name or "").strip() or "新实例"
@@ -219,6 +229,8 @@ def create(cfg, name, game_dir=None, icon="", java_path="", memory_mb=4096,
         "width": int(width or 854),
         "height": int(height or 480),
         "jvm_args": str(jvm_args or ""),
+        "game_args": str(game_args or ""),
+        "fullscreen": bool(fullscreen),
         "loader_hint": str(loader_hint or ""),
         "last_version": "",
         "builtin": False,
@@ -255,9 +267,11 @@ def update(cfg, iid, **fields):
             except (TypeError, ValueError):
                 raise ValueError("%s 必须是整数" % k)
         elif k in _STR_FIELDS:
-            inst[k] = str(v or "").strip() if k != "jvm_args" else str(v or "")
+            inst[k] = str(v or "") if k in ("jvm_args", "game_args") else str(v or "").strip()
         elif k == "icon":
             inst[k] = str(v or "◈").strip()[:4] or "◈"
+        elif k == "fullscreen":
+            inst[k] = bool(v)
     if inst.get("game_dir"):
         os.makedirs(inst["game_dir"], exist_ok=True)
     if cfg.get("current_instance") == iid:

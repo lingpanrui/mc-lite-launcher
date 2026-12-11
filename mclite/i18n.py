@@ -10,6 +10,7 @@
 """
 import os
 
+from . import __version__ as _VER
 from . import util
 
 LANGS = ("zh", "en")
@@ -91,6 +92,8 @@ STRINGS = {
     "nav.instances": ("实例", "Instances"),
     "nav.accounts": ("账户", "Accounts"),
     "nav.content": ("内容", "Content"),
+    "nav.saves": ("存档", "Worlds"),
+    "nav.logs": ("日志", "Logs"),
     "nav.online": ("联机", "Multiplayer"),
     "nav.poll": ("投票", "Vote"),
     "nav.settings": ("设置", "Settings"),
@@ -104,6 +107,20 @@ STRINGS = {
     "home.stat.java": ("Java 版本", "Java versions"),
     "home.stat.installed": ("已安装", "Installed"),
     "home.stat.platform": ("模组平台", "Mod platform"),
+    "home.stat.playtime": ("游戏时长", "Play time"),
+    "home.continue": ("继续上次：%s", "Continue: %s"),
+    "inst.group": ("分组", "Group"),
+    "settings.potato": ("低配模式（Potato PC）", "Potato mode (low-end PC)"),
+    "settings.potato.desc": (
+        "开启后启动时内存上限压到 2GB、改用 SerialGC 省内存、窗口不超过 854×480，老电脑更稳。",
+        "Caps RAM at 2GB, uses SerialGC and limits window to 854×480 for old PCs."),
+    "settings.customaccent": ("自定义颜色…", "Custom color…"),
+    "settings.resetappearance": ("重置外观", "Reset appearance"),
+    "settings.resetappearance.desc": (
+        "把主题、强调色和窗口样式恢复成出厂设置（极光主题 + 品牌绿）",
+        "Restore theme, accent and window style to factory defaults (Aurora + brand green)",
+    ),
+    "settings.resetappearance.done": ("外观已恢复默认", "Appearance restored to default"),
     "home.stat.votes": ("社区票数", "Community votes"),
     "home.quick": ("快速开始", "Quick start"),
     "home.card.play.title": ("启动游戏", "Play"),
@@ -465,6 +482,16 @@ STRINGS = {
         "mclite://join?host=&port= also launches the app, writes it and starts the game.",
     ),
     "oj.join_export": ("导出 servers.dat 到当前实例", "Export servers.dat to current instance"),
+    "oj.servers_manage": ("管理服务器列表", "Manage server list"),
+    "oj.sm_title": ("服务器列表（servers.dat）", "Server list (servers.dat)"),
+    "oj.sm_name": ("名称", "Name"),
+    "oj.sm_ip": ("地址 host:port", "Address host:port"),
+    "oj.sm_add": ("添加服务器", "Add server"),
+    "oj.sm_del": ("删除选中", "Delete selected"),
+    "oj.sm_open": ("打开实例目录", "Open instance folder"),
+    "oj.sm_saved": ("servers.dat 已保存：%s", "servers.dat saved: %s"),
+    "oj.sm_badip": ("地址格式应为 host:port，例如 mc.example.com:25565",
+                    "Address must be host:port, e.g. mc.example.com:25565"),
     "oj.join_exported": ("已写入并读回校验通过：\n%s\n地址 %s，条目数 %d",
                          "Written and read back OK:\n%s\nAddress %s, entries %d"),
     "oj.join_launch": ("写入并启动游戏", "Write & launch game"),
@@ -489,8 +516,8 @@ STRINGS = {
     # ---------------------------------------------------------------- 投票
     "poll.title": ("功能投票", "Feature voting"),
     "poll.sub": (
-        "下个版本先做什么？由你决定，每个功能可投一票。",
-        "What should ship next? You decide — one vote per feature.",
+        "现有功能里你最想先优化哪个？新功能里你最想先要哪个？每项一票。",
+        "Which existing feature should we improve first — and which new one do you want most? One vote per item.",
     ),
     "poll.total": ("累计票数", "Total votes"),
     "poll.mine": ("我已投", "My votes"),
@@ -500,8 +527,8 @@ STRINGS = {
     "poll.rank": ("第 {n} 名", "#{n}"),
     "poll.share": ("领先", "Leading"),
     "poll.note": (
-        "票数保存在本机，用来确定开发优先级；公开投票会随 v2 正式发布接入。",
-        "Votes are stored locally to set priorities; public voting ships with the real v2 release.",
+        "票数是服务器上的真实投票：按匿名客户端标识判重，一人一项一票，随时可以撤销。",
+        "These are real votes on the server, deduped per anonymous client token — one vote per item, undo anytime.",
     ),
 
     # ---------------------------------------------------------------- 功能项
@@ -514,6 +541,11 @@ STRINGS = {
     "f.loader.desc": (
         "一键安装 Forge 或 NeoForge，自动处理好依赖与启动配置。",
         "Install Forge or NeoForge in one click, dependencies handled.",
+    ),
+    "f.instance.title": ("实例管理", "Instance manager"),
+    "f.instance.desc": (
+        "多个实例各自独立的目录与配置，整合包和纯净版互不干扰。",
+        "Each instance keeps its own folder and config, modpacks and vanilla never collide.",
     ),
     "f.launch.title": ("一键启动游戏", "One-click launch"),
     "f.launch.desc": (
@@ -565,10 +597,25 @@ STRINGS = {
         "整站一键切换中英文，所有文案同步更新。",
         "Flip the whole UI between Chinese and English in one tap.",
     ),
-    "f.dldetail.title": ("下载详情与筛选", "Download details and filters"),
-    "f.dldetail.desc": (
-        "每个资源显示图标、简介、版本和更新时间，下载前看清楚。",
-        "Icons, descriptions, versions and update times — know before you download.",
+    "f.download.title": ("下载加速与完整性校验", "Faster downloads and integrity checks"),
+    "f.download.desc": (
+        "国内镜像优先、多线程并发、逐个文件哈希校验，缺文件自动补齐。",
+        "Domestic mirrors first, parallel downloads, per-file hash checks, missing files auto-repaired.",
+    ),
+    "f.update.title": ("自动更新", "Auto update"),
+    "f.update.desc": (
+        "四个更新源并发检查取最新版，分块下载并校验签名与哈希。",
+        "Four update sources raced for the newest build, chunked download with signature and hash checks.",
+    ),
+    "f.server_java.title": ("启动 Java 服务端", "Launch a Java server"),
+    "f.server_java.desc": (
+        "一键装 Paper / Fabric 服务端，内存、端口、白名单在界面里配，无需命令行。",
+        "One-click Paper / Fabric server, with memory, port and whitelist set in the UI — no command line.",
+    ),
+    "f.server_be.title": ("启动基岩版服务器", "Launch a Bedrock server"),
+    "f.server_be.desc": (
+        "一键装 BDS 官方基岩版服务端，手机端直接搜到房间，版本与端口可调。",
+        "One-click official Bedrock Dedicated Server; phones find the room directly, version and port tunable.",
     ),
 
     # ---------------------------------------------------------------- 设置
@@ -581,8 +628,8 @@ STRINGS = {
     "settings.datadir": ("数据目录", "Data folder"),
     "settings.about": ("关于", "About"),
     "settings.about.text": (
-        "MC Lite 正式版 v1.9.0 · MIT 协议 · 开源在 GitHub",
-        "MC Lite Official v1.9.0 · MIT licensed · open source on GitHub",
+        "MC Lite 正式版 v%s · MIT 协议 · 开源在 GitHub" % _VER,
+        "MC Lite Official v%s · MIT licensed · open source on GitHub" % _VER,
     ),
     "settings.autodetect": (
         "留空时启动器会自动探测本机 Java。",
@@ -592,13 +639,57 @@ STRINGS = {
     "settings.appearance": ("外观", "Appearance"),
     "settings.theme": ("主题", "Theme"),
     "settings.accent": ("强调色", "Accent color"),
+    "theme.aurora": ("极光", "Aurora"),
+    "logs.refresh": ("刷新", "Refresh"),
+    "perf.speed.label": ("实测吞吐：", "Measured throughput:"),
+    "perf.speed.none": ("还没有样本，下载几次后自动择优", "no samples yet, sorts itself after a few downloads"),
+    "versions.quickplay": ("⚡ 一键进游戏", "⚡ Quick play"),
+    "modup.check": ("检查模组更新", "Check mod updates"),
+    "modup.title": ("模组更新检查（Modrinth）", "Mod updates (Modrinth)"),
+    "modup.checking": ("正在按 SHA1 反查 Modrinth…", "Matching SHA1 against Modrinth…"),
+    "modup.fail": ("检查失败：%s", "Check failed: %s"),
+    "modup.none": ("没有在 Modrinth 上匹配到更新（非 Modrinth 来源或本地改名的模组会被跳过）。",
+                   "No updates matched on Modrinth (non-Modrinth or renamed mods are skipped)."),
+    "modup.done0": ("检查完成", "Done"),
+    "modup.found": ("发现 %d 个可更新模组", "%d update(s) available"),
+    "modup.download": ("下载更新", "Download"),
+    "modup.downloading": ("下载中…", "Downloading…"),
+    "modup.done": ("已下载", "Downloaded"),
+    "modup.retry": ("重试", "Retry"),
+    "modup.saved": ("已保存到 mods 目录：%s", "Saved to mods folder: %s"),
+    "logs.title": ("日志", "Logs"),
+    "logs.sub": ("latest.log / debug.log / 崩溃报告，直接在这里看", 
+                 "latest.log, debug.log and crash reports, right here"),
+    "saves.title": ("存档", "Worlds"),
+    "saves.sub": ("管理本地世界，一键备份与回滚", "Manage local worlds, back up and roll back"),
+    "logs.opendir": ("打开日志目录", "Open log folder"),
+    "versions.kill": ("■ 结束游戏", "■ Kill game"),
+    "versions.killed": ("已结束游戏进程", "Game process killed"),
+    "versions.killnone": ("当前没有运行中的游戏", "No game is running"),
+    "logs.copy": ("复制全文", "Copy all"),
+    "logs.empty": ("还没有日志。启动一次游戏后，latest.log 会出现在这里。",
+                   "No logs yet. latest.log shows up after the first launch."),
+    "logs.failed": ("读取失败：%s", "Read failed: %s"),
+    "saves.count": ("共 %d 个存档（按最近修改排序）", "%d worlds, recently modified first"),
+    "saves.backupall": ("备份全部存档", "Back up all worlds"),
+    "saves.opendir": ("打开存档目录", "Open saves folder"),
+    "saves.backups": ("备份文件", "Backups"),
+    "saves.nobackup": ("还没有备份。点右上角「备份全部存档」生成一个 zip，随时可回滚。",
+                       "No backups yet. Use “Back up all worlds” to create a rollback point."),
+    "saves.restore": ("恢复", "Restore"),
+    "saves.confirm": ("恢复会用备份覆盖当前存档（导入前会自动再备份一次）：\n%s",
+                      "Restoring overwrites current worlds (a pre-restore backup is made first):\n%s"),
+    "saves.working": ("正在打包存档…", "Packing worlds…"),
+    "saves.done": ("已备份 %d 个文件 → %s", "Backed up %d files → %s"),
+    "saves.fail": ("备份/恢复失败：%s", "Backup/restore failed: %s"),
+    "saves.restored": ("已恢复 %d 个文件", "Restored %d files"),
     "theme.dark": ("深色", "Dark"),
     "theme.light": ("浅色", "Light"),
     "theme.midnight": ("夜色蓝", "Midnight"),
     "theme.system": ("跟随系统", "Follow system"),
 
     # ---------------------------------------------------------------- 补全
-    "common.v2badge": ("正式版 v1.9.0", "Official v1.9.0"),
+    "common.v2badge": ("正式版 v" + _VER, "Official v" + _VER),
     "common.browse": ("浏览", "Browse"),
     "common.saved": ("已保存", "Saved"),
     "common.badinput": ("输入无效", "Invalid input"),
@@ -704,6 +795,40 @@ STRINGS = {
     "crash.repaired": ("补齐完成，再点一次启动就行", "Repaired — hit Launch again"),
     "crash.fixlabel": ("怎么办", "What to do"),
 
+    # ---------------------------------------------------------------- 启动与窗口（对标 PCL2）
+    "settings.window": ("启动与窗口", "Launch & window"),
+    "settings.winsize": ("游戏窗口大小", "Game window size"),
+    "settings.fullscreen": ("全屏启动", "Launch fullscreen"),
+    "settings.fullscreen.desc": (
+        "开启后启动前把 options.txt 的 fullscreen 写成 true，等价于 PCL2 的全屏启动。",
+        "Writes fullscreen:true into options.txt before launch — same as PCL2's fullscreen launch.",
+    ),
+    "settings.closeafter": ("启动游戏后关闭启动器", "Close launcher after the game starts"),
+    "settings.jvmargs": ("JVM 参数", "JVM arguments"),
+    "settings.jvmargs.desc": (
+        "追加到 java 命令行，空格分隔，例：-XX:+UseG1GC -Dfile.encoding=UTF-8",
+        "Appended to the java command line, space separated, e.g. -XX:+UseG1GC",
+    ),
+    "settings.gameargs": ("游戏附加参数", "Extra game arguments"),
+    "settings.gameargs.desc": (
+        "追加到游戏主类参数末尾，用于自定义调试或特殊启动项。",
+        "Appended after the game main-class arguments, for custom debug flags.",
+    ),
+    "settings.workers": ("下载并发", "Download concurrency"),
+    "settings.workers.desc": (
+        "同时下载的文件数（1~32）。带宽充足可调高；机械硬盘建议 8~16。",
+        "Parallel file downloads (1–32). Raise it on fast links; 8–16 suits mechanical disks.",
+    ),
+    "settings.cache": ("缓存清理", "Cache"),
+    "settings.cache.desc": (
+        "清掉图标缓存、体检预热缓存与下载残留 .part 文件，不动存档、模组和版本。",
+        "Clears icon cache, prewarm cache and leftover .part files — never saves, mods or versions.",
+    ),
+    "settings.cache.clear": ("清理缓存", "Clear cache"),
+    "settings.cache.size": ("占用 %s", "%s used"),
+    "settings.cache.done": ("已清理 %d 个文件，共 %s", "Removed %d files, %s in total"),
+
+
     "content.types": ("资源类型", "Resource type"),
     "content.tab.pack": ("整合包", "Modpacks"),
     "content.tab.res": ("资源包", "Resource packs"),
@@ -738,6 +863,11 @@ STRINGS = {
     ),
     "content.downloading": ("正在下载 %s", "Downloading %s"),
     "content.done": ("完成，安装了 %d 个文件", "Done — %d file(s) installed"),
+    "content.done.deps": ("完成：%d 个文件（含自动装好的 %d 个前置）",
+                          "Done: %d files (%d dependencies installed automatically)"),
+    "content.done.deppart": ("完成：%d 个文件（含 %d 个前置，%d 个已存在跳过%s）",
+                             "Done: %d files (%d deps, %d skipped as already present%s)"),
+    "content.done.missing": ("，%d 个前置没找到", ", %d deps not found"),
     "content.done.pack": ("整合包已保存到 %s", "Modpack saved to %s"),
 
     # ---- 批次3 资源中心扩展 ----
@@ -872,6 +1002,14 @@ STRINGS = {
     "conflict.fix.install": ("从 Modrinth 补装依赖", "Install dependency from Modrinth"),
     "conflict.fix.done": ("修复已执行，正在重新预检…", "Fix applied, re-checking…"),
     "conflict.fix.fail": ("修复失败：%s", "Fix failed: %s"),
+    "conflict.auto": ("一键补齐全部前置", "Install all missing deps"),
+    "conflict.auto.busy": ("正在补齐前置…", "Installing dependencies…"),
+    "conflict.auto.none": ("没有缺失的前置，不需要补装。", "No missing dependencies — nothing to install."),
+    "conflict.auto.done": ("补齐完成：新装 %d 个前置、启用 %d 个被禁用的。",
+                          "Done: %d installed, %d enabled."),
+    "conflict.auto.remain": ("仍缺 %d 个：%s（Modrinth 上没有匹配版本，需要手动放入 mods/）。",
+                             "%d still missing: %s (no matching build on Modrinth — add them manually)."),
+    "conflict.auto.fail": ("%d 个没装上：%s", "%d failed: %s"),
     "conflict.install.title": ("补装缺失依赖", "Install missing dependency"),
     "conflict.install.wait": ("正在从 Modrinth 解析并下载匹配版本，请稍候…",
                               "Resolving and downloading a matching build from Modrinth…"),
@@ -931,6 +1069,35 @@ STRINGS = {
     "poll.thanks": ("已记录你的一票", "Vote recorded"),
     "poll.already": ("这个功能你已经投过了", "You already voted for this one"),
     "poll.resetdone": ("已重置我的投票", "My votes were reset"),
+    "poll.online": ("服务器在线", "Server online"),
+    "poll.offline": (
+        "当前无法连接投票服务器（网络暂时不通，已自动重试）。以下为最后一次成功同步的缓存数据，"
+        "点击“重试”重新连接；连接成功前无法投票。",
+        "Cannot reach the voting server (network unreachable, auto-retry failed). "
+        "Showing the last synced data. Click Retry to reconnect; voting is disabled until then.",
+    ),
+    "poll.retry": ("重试", "Retry"),
+    "poll.refreshing": ("正在同步最新票数…", "Syncing latest votes…"),
+    "poll.failed": ("投票失败：网络不可用，请稍后重试", "Vote failed: network unavailable, please retry later"),
+    "poll.voting": ("提交中…", "Submitting…"),
+    "update.section": ("检查更新", "Check for updates"),
+    "update.current": ("当前版本", "Current version"),
+    "update.check": ("检查更新", "Check now"),
+    "update.checking": ("正在检查更新…", "Checking for updates…"),
+    "update.latest": ("当前已是最新版本", "You are on the latest version"),
+    "update.found": ("发现新版本：{v}", "New version available: {v}"),
+    "update.failed": (
+        "检查失败（Worker 与 GitHub 两个源都不可达），不影响使用，下次启动会自动重试",
+        "Check failed (both Worker and GitHub sources unreachable). Nothing is affected; will retry on next launch",
+    ),
+    "update.download": ("下载更新包", "Download update"),
+    "update.downloading": ("正在下载…{p}%", "Downloading… {p}%"),
+    "update.done": ("下载完成并已通过 SHA256 校验", "Download complete and SHA256 verified"),
+    "update.verifyfail": ("下载完成但 SHA256 校验失败，文件已删除，请重试", "SHA256 mismatch; the file was removed, please retry"),
+    "update.nohash": ("下载完成（服务器未提供校验值）", "Download complete (no checksum provided by server)"),
+    "update.openfolder": ("打开所在文件夹", "Open folder"),
+    "update.src": ("来源：{s}", "Source: {s}"),
+    "update.autofound": ("发现新版本 {v}，可前往“设置 → 检查更新”下载", "New version {v} available. Go to Settings → Check for updates"),
 
     "time.today": ("今天", "today"),
     "time.days": ("{n} 天前", "{n} days ago"),
@@ -939,8 +1106,10 @@ STRINGS = {
 
     "f.version.icon": ("版", "V"),
     "f.loader.icon": ("加", "L"),
+    "f.instance.icon": ("例", "I"),
     "f.launch.icon": ("启", "S"),
     "f.memory.icon": ("存", "M"),
+    "f.download.icon": ("载", "D"),
     "f.modpack.icon": ("包", "P"),
     "f.mod.icon": ("模", "M"),
     "f.shader.icon": ("光", "S"),
@@ -949,7 +1118,9 @@ STRINGS = {
     "f.tunnel.icon": ("联", "O"),
     "f.account.icon": ("号", "A"),
     "f.i18n.icon": ("语", "I"),
-    "f.dldetail.icon": ("详", "D"),
+    "f.update.icon": ("更", "U"),
+    "f.server_java.icon": ("服", "Ja"),
+    "f.server_be.icon": ("基", "Be"),
 }
 
 

@@ -43,6 +43,11 @@ DEFAULT_CONFIG = {
     "current_account": "",
     # v1.8.0 下载源：auto=官方优先失败回退 BMCL；official / bmcl 强制单源
     "download_source": "auto",
+    # v1.20.x 对标 PCL2 的设置项
+    "game_args": "",            # 追加到游戏参数末尾的自定义参数
+    "fullscreen": False,        # 启动时强制全屏（改写 options.txt）
+    "ui_scale": 1.0,            # 界面缩放 0.8~1.5
+    "download_workers": 16,     # 多文件下载并发
 }
 
 

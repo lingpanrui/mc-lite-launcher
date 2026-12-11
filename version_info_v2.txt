@@ -1,8 +1,8 @@
-# PyInstaller 版本资源：v1.9.0 正式版
+# PyInstaller 版本资源：v1.10.5 正式版
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 9, 0, 0),
-    prodvers=(1, 9, 0, 0),
+    filevers=(1, 10, 5, 0),
+    prodvers=(1, 10, 5, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -15,14 +15,14 @@ VSVersionInfo(
       StringTable(
         u'080404B0',
         [StringStruct(u'CompanyName', u'MCLite 项目'),
-         StringStruct(u'FileDescription', u'MC Lite 启动器 正式版 v1.9.0'),
-         StringStruct(u'FileVersion', u'1.9.0.0'),
+         StringStruct(u'FileDescription', u'MC Lite 启动器 正式版 v1.10.5'),
+         StringStruct(u'FileVersion', u'1.10.5.0'),
          StringStruct(u'InternalName', u'MCLite-v2'),
          StringStruct(u'LegalCopyright', u'Copyright © 2026 lingpanrui，MIT License'),
          StringStruct(u'OriginalFilename', u'MCLite-v2.exe'),
          StringStruct(u'ProductName', u'MC Lite'),
-         StringStruct(u'ProductVersion', u'1.9.0.0'),
-         StringStruct(u'Comments', u'正式版 v1.9.0：跨启动器联机（集成服务端/EULA/局域网端口检测/三种网络路径/加入卡片/四家启动器指引/mclite://join 写 servers.dat 并启动/一致性校验）')]),
+         StringStruct(u'ProductVersion', u'1.10.5.0'),
+         StringStruct(u'Comments', u'正式版 v1.10.5：顶部液态玻璃状态栏（PCL2 式顶部栏）、设置新增启动与窗口/全屏/JVM 参数/游戏附加参数/下载并发/缓存清理、装模组时自动匹配并递归补装前置、冲突预检一键补齐全部前置')]),
     ]),
     VarFileInfo([VarStruct(u'Translation', [2052, 1200])])
   ]

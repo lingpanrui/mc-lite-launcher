@@ -29,6 +29,7 @@ import os
 import threading
 import time
 
+from . import __version__ as _VER
 from . import util
 
 CACHE_NAME = ".mclite-prewarm.json"
@@ -108,7 +109,7 @@ def _read_cache(game_dir):
 def _write_cache(game_dir, vid, fp, info):
     payload = {
         "cache_version": CACHE_VERSION,
-        "launcher": "1.9.0",
+        "launcher": _VER,
         "vid": vid,
         "cached_at": time.time(),
         "fingerprint": fp,

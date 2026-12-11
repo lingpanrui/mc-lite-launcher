@@ -516,3 +516,93 @@ def apply_fix(game_dir, issue, status=None, mc_version="", loader=""):
                    "Installed %s" % os.path.basename(installed[-1]["path"])))
         return {"action": "install_dep", "candidate": cand, "installed": installed}
     raise RuntimeError(_L("未知修复动作：%s" % ftype, "Unknown fix action: %s" % ftype))
+
+
+# ================================================================ 一键补齐前置
+def auto_install_deps(game_dir, mc_version="", loader="", status=None, max_rounds=3):
+    """扫描 mods/ 的缺失前置，逐个从 Modrinth 补装；补完再扫一轮（前置的前置也要）。
+
+    - 只处理两类：缺前置（missing_dep / error，需补装）与前置被禁用（missing_dep / warn，直接启用）；
+      版本不满足（dep_version）不动，因为要替换玩家已装的旧 jar，交给逐条修复由用户决定。
+    - 同一 mod id 一次运行只尝试一次，避免搜索命中错误项目后无限重试。
+    - max_rounds 限制递归深度：装上的前置本身可能还有前置。
+
+    返回：
+        {"installed": [{mod_id, title, version, path}],
+         "enabled":   [{mod_id, path}],
+         "failed":    [{mod_id, error}],
+         "remaining": [{mod_id, range}],   # 补完仍缺的
+         "rounds":    int}
+    """
+    status = status or (lambda s: None)
+    installed, enabled, failed = [], [], []
+    tried = set()
+    rounds = 0
+
+    for r in range(max(1, int(max_rounds))):
+        rounds = r + 1
+        try:
+            rep = scan_instance(game_dir, loader, mc_version)
+        except Exception as e:
+            failed.append({"mod_id": "?", "error": str(e)})
+            break
+
+        todo_install, todo_enable = {}, {}
+        for issue in rep.get("issues") or []:
+            if issue.get("code") != "missing_dep":
+                continue
+            fix = issue.get("fix") or {}
+            # enable 类修复不带 mod_id，从 issue.mod_ids 兜底
+            mid = fix.get("mod_id") or (issue.get("mod_ids") or [None])[0]
+            if not mid:
+                continue
+            if fix.get("type") == "enable":
+                todo_enable.setdefault(mid, fix)
+            elif fix.get("type") == "install_dep" and mid not in tried:
+                todo_install.setdefault(mid, fix)
+
+        if not todo_install and not todo_enable:
+            break
+
+        # 被禁用的前置：先启用（零下载）
+        for mid, fix in todo_enable.items():
+            try:
+                apply_fix(game_dir, {"fix": fix}, status=status,
+                          mc_version=mc_version, loader=loader)
+                enabled.append({"mod_id": mid, "path": fix.get("path")})
+            except Exception as e:
+                failed.append({"mod_id": mid, "error": str(e)})
+
+        for mid, fix in todo_install.items():
+            tried.add(mid)
+            try:
+                res = apply_fix(game_dir, {"fix": fix}, status=status,
+                                mc_version=mc_version, loader=loader)
+                cand = res.get("candidate") or {}
+                inst = (res.get("installed") or [{}])[-1]
+                installed.append({
+                    "mod_id": mid,
+                    "title": cand.get("title") or mid,
+                    "version": cand.get("version"),
+                    "path": inst.get("path"),
+                })
+            except Exception as e:
+                failed.append({"mod_id": mid, "error": str(e)})
+
+    # 收尾：仍缺哪些
+    remaining = []
+    try:
+        rep = scan_instance(game_dir, loader, mc_version)
+        for issue in rep.get("issues") or []:
+            if issue.get("code") != "missing_dep":
+                continue
+            fix = issue.get("fix") or {}
+            if fix.get("type") == "install_dep":
+                remaining.append({"mod_id": fix.get("mod_id"),
+                                  "range": fix.get("range")})
+    except Exception:
+        pass
+
+    return {"installed": installed, "enabled": enabled, "failed": failed,
+            "remaining": remaining, "rounds": rounds}
+

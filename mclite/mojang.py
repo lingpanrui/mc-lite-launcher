@@ -33,7 +33,7 @@ def _fetch_file(url, dest, sha1=None, bmcl=None, desc=""):
     """统一走分片并发 + 双源回退下载器（批次5）。"""
     from . import downloader
     return downloader.fetch(
-        url, dest, expected_sha1=sha1, threads=8,
+        url, dest, expected_sha1=sha1, threads=downloader.DEFAULT_THREADS,
         source=_download_source(), bmcl_url=bmcl, desc=desc,
     )
 
@@ -238,7 +238,7 @@ class Installer:
                     if done[0] % 5 == 0 or done[0] == total[0]:
                         self.progress(0.10 + 0.12 * done[0] / total[0])
 
-            with ThreadPoolExecutor(max_workers=16) as ex:
+            with ThreadPoolExecutor(max_workers=downloader.WORKERS) as ex:
                 list(ex.map(one, plan))
 
         # 3) 资源索引 + 资源文件 --------------------------------------------
@@ -287,7 +287,7 @@ class Installer:
                     self.progress(0.22 + 0.70 * done[0] / total)
                     self.status("下载游戏资源 %d/%d" % (done[0], total))
 
-        with ThreadPoolExecutor(max_workers=24) as ex:
+        with ThreadPoolExecutor(max_workers=max(8, downloader.WORKERS * 2)) as ex:
             list(ex.map(one, objects.items()))
 
         if virtual:
@@ -438,7 +438,11 @@ def _arg_value(item, params):
 
 
 def build_command(game_dir, version_id, java_exe, username, memory_mb, width=854, height=480,
-                  launcher_name="MCLite", launcher_version="1.9.0", auth=None, extra_jvm=None):
+                  launcher_name="MCLite", launcher_version=None, auth=None, extra_jvm=None,
+                  extra_game=None):
+    if launcher_version is None:
+        from . import __version__ as _v
+        launcher_version = _v
     vj, root_id = resolve_version(game_dir, version_id)
     assets_dir = os.path.join(game_dir, "assets")
     libs_dir = os.path.join(game_dir, "libraries")
@@ -533,9 +537,47 @@ def build_command(game_dir, version_id, java_exe, username, memory_mb, width=854
             if v:
                 cmd.append(v)
 
+    # 自定义附加游戏参数（设置页「游戏附加参数」），放在版本参数之后
+    for extra in (extra_game or []):
+        if extra:
+            cmd.append(str(extra))
+
     if missing:
         pass  # 缺失依赖不会致命，但由 UI 记录提示
     return cmd, vj, root_id, missing
+
+
+def apply_fullscreen(game_dir, on):
+    """按设置改写 options.txt 的 fullscreen（保留其它键值），返回是否写入成功。
+
+    options.txt 是 MC 自己维护的配置文件，这里只替换/追加 fullscreen 一行，
+    其它设置原样保留；文件不存在时创建。
+    """
+    path = os.path.join(game_dir, "options.txt")
+    want = "true" if on else "false"
+    try:
+        lines = []
+        if os.path.isfile(path):
+            with open(path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.read().splitlines()
+        hit = False
+        out = []
+        for ln in lines:
+            if ln.split(":", 1)[0] == "fullscreen":
+                out.append("fullscreen:" + want)
+                hit = True
+            else:
+                out.append(ln)
+        if not hit:
+            out.append("fullscreen:" + want)
+        os.makedirs(game_dir, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
 
 
 def _write_argfile(path, args):

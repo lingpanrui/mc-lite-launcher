@@ -18,8 +18,9 @@ from tkinter import filedialog, messagebox, simpledialog
 from . import i18n, imgcache, modrinth, poll, util
 from . import doctor, instances, accounts, forge, quilt, contenthub, localcontent
 from . import downloader, sharedpool, prewarm, protocol, conflictcheck, migration
-from . import online
-from . import theme
+from . import online, updater
+from . import chrome, theme, playtime, modupdates
+from . import __version__
 from .i18n import t
 
 # ---------------------------------------------------------------- 主题
@@ -46,6 +47,8 @@ NAV = [
     ("instances", "❖"),
     ("accounts", "☺"),
     ("content", "◈"),
+    ("saves", "⛁"),
+    ("logs", "▤"),
     ("online", "◉"),
     ("poll", "★"),
     ("settings", "⚙"),
@@ -353,9 +356,16 @@ class App(tk.Tk):
         self.geometry("1240x820")
         self.minsize(1080, 700)
         self.configure(bg=BG)
+        # 无边框窗口：系统标题栏交给自绘的玻璃顶栏（PCL2 式顶部栏）
+        self.overrideredirect(True)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.cfg = util.load_config()
         instances.migrate(self.cfg)
+        try:
+            downloader.apply_config(self.cfg)
+        except Exception:
+            pass
         self._apply_theme()
         self.game_dir = instances.current(self.cfg)["game_dir"]
 
@@ -385,27 +395,47 @@ class App(tk.Tk):
         self._pool_busy = False
 
         self._build_chrome()
+        # v1.12.0：Ctrl+K 命令面板（快捷跳页 / 启动版本 / 切换实例）
+        try:
+            self.bind_all("<Control-k>", self._cmd_palette)
+        except Exception:
+            pass
         self.show_page("home")
         # 批次4：主窗口全局注册 Windows 原生拖放（WM_DROPFILES），进入内容页后即可用
         self.after(200, self._install_drag_drop)
         # 批次5：启动后异步预热当前实例最后版本的体检缓存
         self.after(500, self._start_prewarm)
+        # 批次8：启动后静默检查更新（不阻塞 UI、失败不打扰）
+        self._update_info = None
+        self._update_source = ""
+        self._update_checking = False
+        self._update_check_result = None
+        self.after(1500, self._auto_check_update)
 
     # ------------------------------------------------------------ 框架
     def _build_chrome(self):
-        self.sidebar = tk.Frame(self, bg=SIDEBAR, width=232)
+        # 1px 描边把无边框窗口和桌面区分开
+        self.shell = tk.Frame(self, bg=BG, highlightthickness=1, highlightbackground=LINE)
+        self.shell.pack(fill="both", expand=True)
+        # 顶部液态玻璃栏：品牌 + 当前页面 + macOS 三色窗口按钮
+        self.chrome_bar = chrome.GlassTitleBar(
+            self,
+            {"BG": BG, "TXT": TXT, "SUB": SUB, "ACC": ACC, "LINE": LINE},
+            F,
+            badge=t("common.v2badge"),
+            on_close=self._on_close,
+            parent=self.shell,
+        )
+        chrome.enable_app_window(self)
+
+        self.body = tk.Frame(self.shell, bg=BG)
+        self.body.pack(fill="both", expand=True)
+
+        self.sidebar = tk.Frame(self.body, bg=SIDEBAR, width=232)
         self.sidebar.pack(side="left", fill="y")
         self.sidebar.pack_propagate(False)
-
-        logo = tk.Frame(self.sidebar, bg=SIDEBAR)
-        logo.pack(fill="x", padx=18, pady=(22, 18))
-        tk.Label(logo, text="⛏", bg=SIDEBAR, fg=ACC, font=F(20)).pack(side="left")
-        box = tk.Frame(logo, bg=SIDEBAR)
-        box.pack(side="left", padx=(10, 0))
-        tk.Label(box, text="MC Lite", bg=SIDEBAR, fg=TXT, font=F(15, True), anchor="w").pack(anchor="w")
-        tk.Label(box, text=t("common.v2badge"), bg=SIDEBAR, fg=SUB, font=F(8), anchor="w").pack(anchor="w")
-
-        tk.Frame(self.sidebar, bg=LINE, height=1).pack(fill="x", padx=18, pady=(0, 12))
+        # 品牌已经在顶栏，侧栏不再放一遍 logo
+        tk.Frame(self.sidebar, bg=SIDEBAR, height=14).pack(fill="x")
 
         self.nav_items = {}
         for key, icon in NAV:
@@ -426,9 +456,8 @@ class App(tk.Tk):
                     padx=12, pady=4, size=9, bold=(code == i18n.get_lang()))
             b.pack(side="left", padx=(0, 6))
             self.lang_btns[code] = b
-        tk.Label(bottom, text=t("common.v2badge"), bg=SIDEBAR, fg=DIM, font=F(8), anchor="w").pack(anchor="w", pady=(14, 0))
 
-        main = tk.Frame(self, bg=BG)
+        main = tk.Frame(self.body, bg=BG)
         main.pack(side="left", fill="both", expand=True)
 
         head = tk.Frame(main, bg=BG)
@@ -455,6 +484,24 @@ class App(tk.Tk):
     def set_status(self, text):
         try:
             self.status.config(text=text)
+        except Exception:
+            pass
+
+    def _on_close(self):
+        """关闭窗口：先停协议监听再销毁，避免后台线程残留"""
+        try:
+            sock = getattr(self, "_protocol_sock", None)
+            if sock is not None:
+                sock.close()
+        except Exception:
+            pass
+        try:
+            if getattr(self, "chrome_bar", None) is not None:
+                self.chrome_bar.shutdown()
+        except Exception:
+            pass
+        try:
+            self.destroy()
         except Exception:
             pass
 
@@ -485,6 +532,92 @@ class App(tk.Tk):
         util.save_config(self.cfg)
         self.rebuild()
 
+    def reset_appearance(self):
+        """重置外观：主题、强调色、界面缩放一起回到出厂设定"""
+        self.cfg["theme"] = theme.DEFAULT_THEME
+        self.cfg["accent"] = theme.DEFAULT_ACCENT
+        self.cfg["ui_scale"] = 1.0
+        util.save_config(self.cfg)
+        self.set_status(t("settings.resetappearance.done"))
+        self.rebuild()
+
+    def pick_accent_color(self):
+        from tkinter import colorchooser
+        cur = self.cfg.get("accent_custom") or ACC
+        rgb, hexv = colorchooser.askcolor(color=cur, title=t("settings.customaccent"))
+        if not hexv:
+            return
+        self.cfg["accent_custom"] = hexv
+        self.cfg["accent"] = "custom"
+        util.save_config(self.cfg)
+        self.rebuild()
+
+    # ------------------------------------------------------------ 命令面板（Ctrl+K，对标 Spotlight / Prism 快捷搜索）
+    def _palette_items(self):
+        items = []
+        for key, _icon in NAV:
+            items.append((t("nav." + key), "nav:" + key, lambda k=key: self.show_page(k)))
+        items.append((t("saves.backupall"), "act:backup", self._backup_all_saves))
+        items.append((t("settings.resetappearance"), "act:reset", self.reset_appearance))
+        for vid, _vt, _ld in sorted(self.installed_versions(), reverse=True):
+            items.append((vid, "launch:" + vid, lambda v=vid: self.launch_version(v)))
+        for inst in instances.list_instances(self.cfg):
+            items.append((t("inst.current.label") + " · " + self.inst_display_name(inst),
+                          "inst:" + inst["id"], lambda i=inst["id"]: self._switch_instance(i)))
+        return items
+
+    def _cmd_palette(self, event=None):
+        win = tk.Toplevel(self)
+        win.title("Ctrl+K")
+        win.configure(bg=CARD)
+        win.geometry("560x420+%d+%d" % (self.winfo_rootx() + 180, self.winfo_rooty() + 110))
+        win.transient(self)
+        try:
+            win.attributes("-topmost", True)
+        except Exception:
+            pass
+
+        entry = tk.Entry(win, bg=CARD2, fg=TXT, insertbackground=TXT, relief="flat",
+                         font=F(12), bd=0)
+        entry.pack(fill="x", padx=14, pady=(14, 8), ipady=6)
+        lb = tk.Listbox(win, bg=CARD, fg=TXT, selectbackground=ACC2, selectforeground=ON_ACC,
+                        relief="flat", bd=0, font=F(10), highlightthickness=0, activestyle="none")
+        lb.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+
+        all_items = self._palette_items()
+        shown = {"list": all_items}
+
+        def refill(*_a):
+            q = entry.get().strip().lower()
+            shown["list"] = [it for it in all_items if not q or q in it[0].lower()]
+            lb.delete(0, "end")
+            for label, _key, _fn in shown["list"][:40]:
+                lb.insert("end", "  " + label)
+            if shown["list"]:
+                lb.selection_clear(0, "end")
+                lb.selection_set(0)
+
+        def run(_e=None):
+            sel = lb.curselection()
+            idx = sel[0] if sel else 0
+            if idx < len(shown["list"]):
+                fn = shown["list"][idx][2]
+                win.destroy()
+                try:
+                    fn()
+                except Exception:
+                    pass
+            else:
+                win.destroy()
+
+        entry.bind("<KeyRelease>", refill)
+        entry.bind("<Return>", run)
+        lb.bind("<Double-Button-1>", run)
+        win.bind("<Escape>", lambda e: win.destroy())
+        refill()
+        entry.focus_set()
+        return "break"
+
     def switch_lang(self, code):
         if code == i18n.get_lang():
             return
@@ -494,6 +627,8 @@ class App(tk.Tk):
     def rebuild(self):
         self._apply_theme()
         page = self.page
+        if getattr(self, "chrome_bar", None) is not None:
+            self.chrome_bar.shutdown()
         for w in self.winfo_children():
             w.destroy()
         self.configure(bg=BG)
@@ -525,11 +660,15 @@ class App(tk.Tk):
             "instances": self._page_instances,
             "accounts": self._page_accounts,
             "content": self._page_content,
+            "saves": self._page_saves,
+            "logs": self._page_logs,
             "online": self._page_online,
             "poll": self._page_poll,
             "settings": self._page_settings,
         }.get(key, self._page_home)
         builder()
+        if getattr(self, "chrome_bar", None) is not None:
+            self.chrome_bar.set_section(t("nav." + key))
 
     # ------------------------------------------------------------ 首页
     def _stat_card(self, parent, value, title, color=None):
@@ -572,6 +711,7 @@ class App(tk.Tk):
         self._stat_card(stats, human_count(poll.total_votes(data)), t("home.stat.votes"), ACC)
         self._stat_card(stats, "%d / %d" % (len(data["mine"]), len(poll.FEATURES)), t("poll.mine"), WARN)
         self._stat_card(stats, "Modrinth", t("home.stat.platform"), "#5aa7f0")
+        self._stat_card(stats, playtime.fmt(playtime.total(self.cfg)), t("home.stat.playtime"), "#a86bff")
 
         # 当前实例条：切换后首页统计 / 版本列表 / 诊断都读这个实例目录
         cur = self.current_inst()
@@ -584,6 +724,11 @@ class App(tk.Tk):
                  bg=CARD, fg=SUB, font=F(9), anchor="w").pack(side="left", fill="x", expand=True)
         Btn(bb, t("inst.manage"), lambda: self.show_page("instances"), kind="outline",
             padx=14, pady=5, size=9).pack(side="right")
+        # v1.11.0：一键继续上次玩过的版本（PCL2 的「继续上次」）
+        last = cur.get("last_version") or self.cfg.get("last_version")
+        if last and any(v[0] == last for v in installed):
+            Btn(bb, "▶  " + t("home.continue") % last, lambda v=last: self.launch_version(v),
+                kind="primary", padx=14, pady=5, size=9).pack(side="right", padx=(0, 8))
 
         tk.Label(self.page_host, text=t("home.quick"), bg=BG, fg=TXT, font=F(13, True), anchor="w").pack(anchor="w", pady=(0, 10))
         grid = tk.Frame(self.page_host, bg=BG)
@@ -636,8 +781,15 @@ class App(tk.Tk):
             padx=12, pady=5, size=8).pack(side="right")
 
     def _page_versions(self):
-        Btn(self.head_right, t("versions.install"), self.open_install, kind="primary",
+        Btn(self.head_right, t("versions.quickplay"), self.quick_play, kind="primary",
+            padx=14, pady=6, size=9).pack(side="right", padx=(0, 8))
+        Btn(self.head_right, t("versions.install"), self.open_install, kind="outline",
             padx=14, pady=6, size=9).pack(side="right")
+        # v1.12.0：游戏卡死时直接结束进程（对标 Prism 的 Kill instance）
+        p = getattr(self, "_proc", None)
+        if p is not None and p.poll() is None:
+            Btn(self.head_right, t("versions.kill"), self.kill_game, kind="ghost",
+                padx=14, pady=6, size=9).pack(side="right", padx=(0, 8))
 
         self._instance_strip(self.page_host)
 
@@ -665,12 +817,224 @@ class App(tk.Tk):
             mid.pack(side="left", fill="both", expand=True, pady=12)
             tk.Label(mid, text=vid, bg=CARD, fg=TXT, font=F(11, True), anchor="w").pack(anchor="w")
             meta = "  ".join([x for x in [vtype, loader or t("versions.vanilla")] if x])
+            spent = playtime.version_total(self.cfg, vid)
+            if spent:
+                meta = meta + "  ·  " + playtime.fmt(spent)
             tk.Label(mid, text=meta, bg=CARD, fg=SUB, font=F(9), anchor="w").pack(anchor="w", pady=(2, 0))
 
             Btn(row, t("common.launch"), lambda v=vid: self.launch_version(v), kind="ghost",
                 padx=14, pady=6, size=9).pack(side="right", padx=(8, 14))
             Btn(row, t("versions.dir"), lambda v=vid: util.open_path(os.path.join(self.game_dir, "versions", v)),
                 kind="quiet", padx=10, pady=6, size=8).pack(side="right")
+
+    def quick_play(self):
+        """一键进游戏（对标 SKLauncher 的 SKlick）：自动选版本 + 补一套通用 JVM 参数后直接启动"""
+        inst = self.current_inst()
+        installed = [v[0] for v in self.installed_versions()]
+        if not installed:
+            self.set_status(t("versions.empty"))
+            self.show_page("versions")
+            return
+        target = inst.get("last_version") or self.cfg.get("last_version") or ""
+        if target not in installed:
+            target = inst.get("last_version") if inst.get("last_version") in installed else sorted(installed, reverse=True)[0]
+        # 用户没自定义过 JVM 参数时补一套通用优化（G1 + 低停顿），不覆盖用户已有配置
+        if not (inst.get("jvm_args") or self.cfg.get("jvm_args")):
+            preset = ("-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 "
+                      "-XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC "
+                      "-XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 "
+                      "-XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20")
+            try:
+                instances.update(self.cfg, inst["id"], jvm_args=preset)
+                inst["jvm_args"] = preset
+            except Exception:
+                pass
+        self.launch_version(target)
+
+    def kill_game(self):
+        p = getattr(self, "_proc", None)
+        if p is None or p.poll() is not None:
+            self.set_status(t("versions.killnone"))
+            return
+        try:
+            p.kill()
+            self.set_status(t("versions.killed"))
+        except Exception as exc:
+            self.set_status(str(exc))
+        self.show_page("versions")
+
+    # ------------------------------------------------------------ 日志查看（对标 Prism / PCL2）
+    def _log_entries(self):
+        base = self.game_dir
+        out = []
+        for name in ("latest.log", "debug.log"):
+            p = os.path.join(base, "logs", name)
+            if os.path.isfile(p):
+                out.append((name, p))
+        crash = os.path.join(base, "crash-reports")
+        try:
+            for fn in sorted(os.listdir(crash), reverse=True)[:12]:
+                if fn.lower().endswith(".txt"):
+                    out.append(("崩溃·" + fn, os.path.join(crash, fn)))
+        except Exception:
+            pass
+        return out
+
+    def _page_logs(self):
+        Btn(self.head_right, t("logs.refresh"), lambda: self.show_page("logs"), kind="outline",
+            padx=14, pady=6, size=9).pack(side="right")
+        Btn(self.head_right, t("logs.opendir"), lambda: util.open_path(
+            os.path.join(self.game_dir, "logs")), kind="quiet", padx=12, pady=6,
+            size=9).pack(side="right", padx=(0, 8))
+
+        entries = self._log_entries()
+        if not entries:
+            tk.Label(self.page_host, text=t("logs.empty"), bg=CARD, fg=SUB, font=F(10),
+                     padx=18, pady=22).pack(fill="x")
+            return
+
+        wrap = tk.Frame(self.page_host, bg=BG)
+        wrap.pack(fill="both", expand=True)
+        left = tk.Frame(wrap, bg=CARD, width=270, highlightbackground=LINE, highlightthickness=1)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        right = tk.Frame(wrap, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+
+        text = tk.Text(right, bg=CARD, fg=TXT, insertbackground=TXT, font=("Consolas", 9),
+                       relief="flat", wrap="none", padx=12, pady=10)
+        text.pack(side="left", fill="both", expand=True)
+        sb = tk.Scrollbar(right, command=text.yview, bg=CARD2, troughcolor=CARD,
+                          activebackground=CARD3, relief="flat", bd=0)
+        sb.pack(side="right", fill="y")
+        text.config(yscrollcommand=sb.set)
+
+        def show(path, name):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.readlines()[-800:]
+                text.config(state="normal")
+                text.delete("1.0", "end")
+                text.insert("end", "".join(lines) if lines else t("logs.empty"))
+                text.see("end")
+                text.config(state="disabled")
+                self.set_status("%s  ·  %d 行" % (name, len(lines)))
+            except Exception as exc:
+                self.set_status(t("logs.failed") % str(exc))
+
+        for i, (name, path) in enumerate(entries):
+            b = Btn(left, name if len(name) < 26 else name[:24] + "…",
+                    lambda p=path, n=name: show(p, n), kind="primary" if i == 0 else "quiet",
+                    padx=10, pady=8, size=8)
+            b.pack(fill="x", padx=10, pady=(8 if i == 0 else 2, 0))
+        b = Btn(left, t("logs.copy"), lambda: self._copy_log(text), kind="ghost",
+                padx=10, pady=6, size=8)
+        b.pack(side="bottom", fill="x", padx=10, pady=10)
+        self.after(80, lambda: show(entries[0][1], entries[0][0]))
+
+    def _copy_log(self, text):
+        try:
+            data = text.get("1.0", "end-1c")
+            self.clipboard_clear()
+            self.clipboard_append(data)
+            self.set_status(t("common.copied"))
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ 存档管理（对标 Prism 世界管理）
+    def _worlds(self):
+        d = os.path.join(self.game_dir, "saves")
+        out = []
+        try:
+            for name in os.listdir(d):
+                p = os.path.join(d, name)
+                if not os.path.isdir(p):
+                    continue
+                size = 0
+                for root, _dirs, files in os.walk(p):
+                    for fn in files:
+                        try:
+                            size += os.path.getsize(os.path.join(root, fn))
+                        except Exception:
+                            pass
+                out.append((name, p, size, os.path.getmtime(p)))
+        except Exception:
+            pass
+        out.sort(key=lambda x: x[3], reverse=True)
+        return out
+
+    def _page_saves(self):
+        Btn(self.head_right, t("saves.backupall"), self._backup_all_saves, kind="primary",
+            padx=14, pady=6, size=9).pack(side="right")
+        Btn(self.head_right, t("saves.opendir"), lambda: util.open_path(
+            os.path.join(self.game_dir, "saves")), kind="quiet", padx=12, pady=6,
+            size=9).pack(side="right", padx=(0, 8))
+
+        worlds = self._worlds()
+        tk.Label(self.page_host, text=t("saves.count") % len(worlds), bg=BG, fg=SUB,
+                 font=F(9), anchor="w").pack(anchor="w", pady=(0, 8))
+        if worlds:
+            area = ScrollArea(self.page_host, bg=BG)
+            area.pack(fill="both", expand=True)
+            for name, path, size, mtime in worlds:
+                row = tk.Frame(area.inner, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+                row.pack(fill="x", pady=(0, 6))
+                tk.Label(row, text="⛁", bg=CARD, fg=ACC, font=F(14)).pack(side="left", padx=(14, 10), pady=10)
+                mid = tk.Frame(row, bg=CARD)
+                mid.pack(side="left", fill="x", expand=True)
+                tk.Label(mid, text=name, bg=CARD, fg=TXT, font=F(10, True), anchor="w").pack(anchor="w")
+                sub = "%s  ·  %s" % (util.human_size(size),
+                                     datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M"))
+                tk.Label(mid, text=sub, bg=CARD, fg=DIM, font=F(8), anchor="w").pack(anchor="w", pady=(2, 0))
+                Btn(row, t("common.open"), lambda p=path: util.open_path(p), kind="ghost",
+                    padx=12, pady=5, size=8).pack(side="right", padx=(6, 12))
+
+        tk.Label(self.page_host, text=t("saves.backups") , bg=BG, fg=TXT, font=F(11, True),
+                 anchor="w").pack(anchor="w", pady=(14, 8))
+        backups = instances.list_backups(self.game_dir)
+        if not backups:
+            tk.Label(self.page_host, text=t("saves.nobackup"), bg=CARD, fg=SUB, font=F(9),
+                     padx=16, pady=16).pack(fill="x")
+            return
+        barea = ScrollArea(self.page_host, bg=BG)
+        barea.pack(fill="both", expand=True)
+        for zp in backups[:30]:
+            row = tk.Frame(barea.inner, bg=CARD)
+            row.pack(fill="x", pady=(0, 4))
+            size = os.path.getsize(zp) if os.path.isfile(zp) else 0
+            tk.Label(row, text=os.path.basename(zp), bg=CARD, fg=TXT, font=F(9), anchor="w").pack(
+                side="left", padx=(14, 8), pady=8)
+            tk.Label(row, text=util.human_size(size), bg=CARD, fg=DIM, font=F(8)).pack(side="left")
+            Btn(row, t("saves.restore"), lambda p=zp: self._restore_backup(p), kind="ghost",
+                padx=12, pady=4, size=8).pack(side="right", padx=(6, 12))
+            Btn(row, t("common.open"), lambda p=os.path.dirname(zp): util.open_path(p),
+                kind="quiet", padx=10, pady=4, size=8).pack(side="right")
+
+    def _backup_all_saves(self):
+        def work():
+            try:
+                zp, n = instances.backup_saves(self.game_dir, include_options=True)
+                self.after(0, lambda: (self.set_status(t("saves.done") % (os.path.basename(zp), n)),
+                                       self.show_page("saves")))
+            except Exception as exc:
+                msg = str(exc)
+                self.after(0, lambda: self.set_status(t("saves.fail") % msg))
+        self.set_status(t("saves.working"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _restore_backup(self, zp):
+        if not messagebox.askyesno(t("saves.restore"), t("saves.confirm") % os.path.basename(zp)):
+            return
+
+        def work():
+            try:
+                res = instances.restore_saves(self.game_dir, zp)
+                self.after(0, lambda: (self.set_status(t("saves.restored") % res["extracted"]),
+                                       self.show_page("saves")))
+            except Exception as exc:
+                msg = str(exc)
+                self.after(0, lambda: self.set_status(t("saves.fail") % msg))
+        threading.Thread(target=work, daemon=True).start()
 
     def launch_version(self, vid):
         cfg = self.cfg
@@ -700,6 +1064,15 @@ class App(tk.Tk):
                 width = int(inst.get("width") or cfg.get("width") or 854)
                 height = int(inst.get("height") or cfg.get("height") or 480)
                 extra_jvm = parse_jvm_args(inst.get("jvm_args") or cfg.get("jvm_args") or "")
+                extra_game = parse_jvm_args(inst.get("game_args") or cfg.get("game_args") or "")
+                # v1.14.0 低配模式：内存压到 2GB 以内、SerialGC 省内存、窗口默认缩小
+                if cfg.get("potato_mode"):
+                    memory = min(memory, 2048)
+                    width, height = min(width, 854), min(height, 480)
+                    if not any("UseSerialGC" in a for a in extra_jvm):
+                        extra_jvm.insert(0, "-XX:+UseSerialGC")
+                        extra_jvm.insert(1, "-XX:MaxGCPauseMillis=500")
+                fullscreen = bool(inst.get("fullscreen", cfg.get("fullscreen")))
 
                 # 账户：用当前账户组装 auth；外置账户额外拼 -javaagent 注入参数
                 acc = accounts.current(cfg)
@@ -736,11 +1109,17 @@ class App(tk.Tk):
                         self.after(0, lambda m=msg: self.set_status(t("launch.repairfail") % m))
 
                 # 2) 组装命令并启动（内存/宽高/额外 JVM/账户均来自当前实例与当前账户）
+                if fullscreen:
+                    mojang.apply_fullscreen(self.game_dir, True)
                 cmd, _vj, _root, _missing = mojang.build_command(
                     self.game_dir, vid, exe, auth.get("name") or cfg.get("username") or "Steve",
-                    memory, width, height, extra_jvm=extra_jvm, auth=auth)
+                    memory, width, height, extra_jvm=extra_jvm, auth=auth,
+                    extra_game=extra_game)
                 lines = []
                 proc = mojang.launch(cmd, self.game_dir, on_output=lines.append)
+                self._proc = proc
+                # v1.11.0：记录本次启动时间，用于游戏时长统计
+                playtime.start(self.cfg, vid)
                 # 记录最后启动版本到当前实例（供导出导入提示）
                 try:
                     inst["last_version"] = vid
@@ -751,6 +1130,14 @@ class App(tk.Tk):
 
                 # 3) 等待退出，非正常就分析
                 rc = proc.wait()
+                # v1.11.0：结算本次时长（首页「游戏时长」卡随之更新）
+                try:
+                    spent = playtime.end(self.cfg, vid, rc)
+                    if spent:
+                        self.after(0, lambda s=spent: self.set_status(
+                            t("versions.launched") % vid + "  ·  " + playtime.fmt(s)))
+                except Exception:
+                    pass
                 # 批次5：游戏退出后异步刷新体检缓存，供下次启动命中
                 try:
                     prewarm.warm_async(self.game_dir, vid, exe)
@@ -925,7 +1312,9 @@ class App(tk.Tk):
                             cursor="hand2")
             chip.pack(side="left", padx=(0, 8))
             cnt = instances.version_count(inst.get("game_dir"))
-            lab = tk.Label(chip, text="%s  ·  %d" % (self.inst_display_name(inst), cnt),
+            g = (inst.get("group") or "").strip()
+            prefix = ("[%s] " % g) if g else ""
+            lab = tk.Label(chip, text="%s%s  ·  %d" % (prefix, self.inst_display_name(inst), cnt),
                            bg=chip["bg"], fg=ACC if active else TXT, font=F(9, active),
                            padx=12, pady=7, anchor="w")
             lab.pack()
@@ -973,6 +1362,7 @@ class App(tk.Tk):
         box = card(t("inst.basic"))
         name_var = tk.StringVar(value=inst.get("name") or "")
         icon_var = tk.StringVar(value=inst.get("icon") or "◈")
+        group_var = tk.StringVar(value=inst.get("group") or "")
         dir_var = tk.StringVar(value=inst.get("game_dir") or "")
 
         r1 = tk.Frame(box, bg=CARD); r1.pack(fill="x", pady=4)
@@ -980,6 +1370,8 @@ class App(tk.Tk):
         entry(r1, name_var, 18, expand=True)
         flabel(r1, t("inst.icon"), 8).pack(side="left", padx=(16, 10))
         entry(r1, icon_var, 6)
+        flabel(r1, t("inst.group")).pack(side="left", padx=(16, 10))
+        entry(r1, group_var, 10)
 
         r2 = tk.Frame(box, bg=CARD); r2.pack(fill="x", pady=4)
         flabel(r2, t("inst.dir")).pack(side="left", padx=(0, 10))
@@ -1036,6 +1428,7 @@ class App(tk.Tk):
             try:
                 instances.update(
                     self.cfg, inst["id"], name=name_var.get(), icon=icon_var.get(),
+                    group=group_var.get(),
                     game_dir=dir_var.get(), java_path=java_var.get(), memory_mb=mem,
                     width=ww, height=hh, jvm_args=jvm_var.get())
             except Exception as e:
@@ -2394,7 +2787,33 @@ class App(tk.Tk):
         for w in (row, body, mid, line1, meta):
             w.bind("<ButtonRelease-1>", lambda e, h=hit: self._show_detail(h))
             w.configure(cursor="hand2")
+        # 整张卡片（图标、标题、简介、元信息）都能点开详情：
+        # tkinter 的点击事件不会从子控件冒泡给父容器，只绑在外层框架上就等于点不动。
+        self._bind_open_detail(row, hit)
         divider(parent)
+
+    def _bind_open_detail(self, widget, hit):
+        """把整块控件树都绑成"点开详情"，跳过按钮（按钮有自己的动作）。"""
+        def on_press(e):
+            self._detail_press = (e.x_root, e.y_root)
+
+        def on_release(e, h=hit):
+            p = getattr(self, "_detail_press", None)
+            if p and (abs(e.x_root - p[0]) > 4 or abs(e.y_root - p[1]) > 4):
+                return "break"  # 按住拖动（滚动列表）不误开详情
+            self._show_detail(h)
+            return "break"
+
+        widget.bind("<ButtonPress-1>", on_press, add="+")
+        widget.bind("<ButtonRelease-1>", on_release, add="+")
+        try:
+            widget.configure(cursor="hand2")
+        except Exception:
+            pass
+        for child in widget.winfo_children():
+            if isinstance(child, Btn):
+                continue
+            self._bind_open_detail(child, hit)
 
     def _show_detail(self, hit):
         self.detail_hit = hit
@@ -2448,54 +2867,119 @@ class App(tk.Tk):
         if is_pack:
             self._render_pack_meta(self.page_host, hit)
 
-        gv = self.content_version or latest_mc_version(hit)
-        head_txt = t("content.detail.versions")
-        if gv:
-            head_txt += "  ·  " + gv
-        tk.Label(self.page_host, text=head_txt, bg=BG, fg=DIM, font=F(8, True), anchor="w").pack(anchor="w", pady=(16, 6))
+        # 版本列表：游戏版本下拉覆盖该项目支持的全部版本（含 26.x），选定就按该版本从服务端拉
+        head_lbl = tk.Label(self.page_host, text=t("content.detail.versions"), bg=BG, fg=DIM,
+                            font=F(8, True), anchor="w")
+        head_lbl.pack(anchor="w", pady=(16, 6))
+        fbar = tk.Frame(self.page_host, bg=BG)
+        fbar.pack(fill="x", pady=(0, 8))
         area = ScrollArea(self.page_host, bg=BG)
         area.pack(fill="both", expand=True)
         tk.Label(area.inner, text=t("content.loading"), bg=BG, fg=SUB, font=F(9)).pack(anchor="w")
 
         pid = hit.get("project_id") or hit.get("slug")
+        cur_gv = self.content_version or ""
 
-        def work():
+        def gvkey(v):
+            return [int(x) if x.isdigit() else 0 for x in re.split(r"[.\-_]", str(v))]
+
+        sup = sorted(set(str(x) for x in (hit.get("versions") or [])), key=gvkey, reverse=True)
+        want = ""
+        for v in sup:
+            if re.match(r"^\d+(\.\d+)+$", v):
+                want = v
+                break
+        if not want and sup:
+            want = sup[0]
+
+        state = {"gv": want, "ld": "", "vers": [], "seq": 0}
+
+        def clear_area():
+            area.clear()
+
+        def fetch(then):
+            state["seq"] += 1
+            my = state["seq"]
+            gv = state["gv"]
+            clear_area()
+            tk.Label(area.inner, text=t("content.loading"), bg=BG, fg=SUB, font=F(9)).pack(anchor="w")
+
+            def run():
+                try:
+                    vs = modrinth.get_versions(pid, game_version=gv or None) or []
+                except Exception:
+                    vs = []
+                vs.sort(key=lambda v: str(v.get("date_published") or ""), reverse=True)
+                self.after(0, lambda: then(my, vs))
+
+            threading.Thread(target=run, daemon=True).start()
+
+        def draw():
+            vers = state["vers"]
+            rows = [v for v in vers if not state["ld"] or state["ld"] in (v.get("loaders") or [])]
+            clear_area()
+            head_lbl.config(text=t("content.detail.versions") + "  ·  %d" % len(rows))
+            if not rows:
+                tk.Label(area.inner, text=t("content.novers"), bg=BG, fg=SUB, font=F(9)).pack(anchor="w")
+                return
+            for v in rows[:150]:
+                vrow = tk.Frame(area.inner, bg=CARD)
+                vrow.pack(fill="x")
+                vb = tk.Frame(vrow, bg=CARD)
+                vb.pack(fill="x", padx=14, pady=9)
+                tk.Label(vb, text=v.get("name") or v.get("version_number") or "?", bg=CARD, fg=TXT,
+                         font=F(10, True), anchor="w").pack(side="left")
+                f = modrinth.primary_file(v) or {}
+                extra = "  ·  ".join([x for x in [
+                    ", ".join((v.get("loaders") or [])[:2]),
+                    ", ".join((v.get("game_versions") or [])[:2]),
+                    "%.1f MB" % ((f.get("size") or 0) / 1048576.0) if f.get("size") else "",
+                ] if x])
+                tk.Label(vb, text=extra, bg=CARD, fg=SUB, font=F(8), anchor="w").pack(side="left", padx=(12, 0))
+                if is_pack:
+                    Btn(vb, t("content.install_pack"),
+                        lambda vv=v: self._open_modpack_install(hit, version=vv), kind="quiet",
+                        padx=12, pady=4, size=8).pack(side="right")
+                else:
+                    Btn(vb, t("common.download"), lambda vv=v: self._download_version(vv), kind="quiet",
+                        padx=12, pady=4, size=8).pack(side="right")
+                divider(area.inner)
+            if len(rows) > 150:
+                tk.Label(area.inner, text="... 其余 %d 个版本请选择对应游戏版本查看" % (len(rows) - 150),
+                         bg=BG, fg=DIM, font=F(8)).pack(anchor="w", pady=8)
+
+        def paint(my, vers):
+            if my != state["seq"]:
+                return
+            state["vers"] = vers
+            lds, sld = [], set()
+            for v in vers:
+                for L in (v.get("loaders") or []):
+                    if L not in sld:
+                        sld.add(L)
+                        lds.append(L)
             try:
-                vers = modrinth.get_versions(pid, gv or None, self.content_loader or None)
+                lds.sort()
             except Exception:
-                vers = []
+                pass
+            if state["ld"] not in sld:
+                state["ld"] = ""
+            for w in fbar.winfo_children():
+                w.destroy()
+            tk.Label(fbar, text=t("content.filter.version"), bg=BG, fg=SUB, font=F(9)).pack(side="left", padx=(0, 8))
+            Select(fbar, [""] + sup, state["gv"], width=15,
+                   labels=lambda v: v or t("content.all"),
+                   on_change=lambda v: (state.__setitem__("gv", v),
+                                        self.after(10, lambda: fetch(paint)))).pack(side="left", padx=(0, 16))
+            tk.Label(fbar, text=t("content.filter.loader"), bg=BG, fg=SUB, font=F(9)).pack(side="left", padx=(0, 8))
+            Select(fbar, [""] + lds, state["ld"], width=12,
+                   labels=lambda v: v.capitalize() if v else t("content.all"),
+                   on_change=lambda v: (state.__setitem__("ld", v), draw())).pack(side="left", padx=(0, 16))
+            Btn(fbar, t("content.reset"), lambda: (state.update({"gv": want, "ld": ""}),
+                                                   fetch(paint)), kind="ghost", padx=14, pady=4, size=8).pack(side="left")
+            draw()
 
-            def done():
-                area.clear()
-                if not vers:
-                    tk.Label(area.inner, text=t("content.novers"), bg=BG, fg=SUB, font=F(9)).pack(anchor="w")
-                    return
-                for v in vers[:30]:
-                    vrow = tk.Frame(area.inner, bg=CARD)
-                    vrow.pack(fill="x")
-                    vb = tk.Frame(vrow, bg=CARD)
-                    vb.pack(fill="x", padx=14, pady=9)
-                    tk.Label(vb, text=v.get("name") or v.get("version_number") or "?", bg=CARD, fg=TXT,
-                             font=F(10, True), anchor="w").pack(side="left")
-                    f = modrinth.primary_file(v) or {}
-                    extra = "  ·  ".join([x for x in [
-                        ", ".join((v.get("loaders") or [])[:2]),
-                        ", ".join((v.get("game_versions") or [])[:2]),
-                        "%.1f MB" % ((f.get("size") or 0) / 1048576.0) if f.get("size") else "",
-                    ] if x])
-                    tk.Label(vb, text=extra, bg=CARD, fg=SUB, font=F(8), anchor="w").pack(side="left", padx=(12, 0))
-                    if is_pack:
-                        Btn(vb, t("content.install_pack"),
-                            lambda vv=v: self._open_modpack_install(hit, version=vv), kind="quiet",
-                            padx=12, pady=4, size=8).pack(side="right")
-                    else:
-                        Btn(vb, t("common.download"), lambda vv=v: self._download_version(vv), kind="quiet",
-                            padx=12, pady=4, size=8).pack(side="right")
-                    divider(area.inner)
-
-            self.after(0, done)
-
-        threading.Thread(target=work, daemon=True).start()
+        fetch(paint)
 
     # ------------------------------------------------------------ 下载
     def _target_folder(self):
@@ -2515,16 +2999,29 @@ class App(tk.Tk):
                                                   self.content_loader or None, status=lambda s: self.after(0, lambda: self.set_status(s)))
                     msg = t("content.done.pack") % os.path.basename(dest)
                 else:
+                    report = {}
                     saved = modrinth.download_project(pid, folder, self.content_version or None,
                                                       self.content_loader or None,
-                                                      status=lambda s: self.after(0, lambda: self.set_status(s)))
-                    msg = t("content.done") % len(saved)
+                                                      status=lambda s: self.after(0, lambda: self.set_status(s)),
+                                                      report=report)
+                    msg = self._install_msg(len(saved), report)
                 self.after(0, lambda: self.set_status(msg))
             except Exception as e:
                 err = str(e)
                 self.after(0, lambda: self.set_status(err))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _install_msg(self, total, report):
+        """把安装结果拼成一句人话：装了几个文件、自动补了几个前置、哪些跳过了。"""
+        report = report or {}
+        deps = report.get("deps") or 0
+        skipped = report.get("skipped") or 0
+        failed = report.get("failed") or []
+        extra = (t("content.done.missing") % len(failed)) if failed else ""
+        if deps or skipped:
+            return t("content.done.deppart") % (total, deps, skipped, extra)
+        return t("content.done") % total
 
     def _download_version(self, ver):
         entry = modrinth.primary_file(ver) or {}
@@ -2535,8 +3032,13 @@ class App(tk.Tk):
 
         def work():
             try:
-                path, _ = modrinth._download_file_entry(entry, folder, status=lambda s: self.after(0, lambda: self.set_status(s)))
-                self.after(0, lambda: self.set_status(t("content.done") % 1))
+                report = {}
+                saved = modrinth.install_version(
+                    ver, folder, self.content_version or None, self.content_loader or None,
+                    status=lambda s: self.after(0, lambda: self.set_status(s)),
+                    report=report)
+                msg = self._install_msg(len(saved), report)
+                self.after(0, lambda: self.set_status(msg))
             except Exception as e:
                 err = str(e)
                 self.after(0, lambda: self.set_status(err))
@@ -2704,6 +3206,8 @@ class App(tk.Tk):
             padx=14, pady=7, size=9).pack(side="left", padx=(0, 8))
         Btn(btnrow, t("local.refresh"), self._local_refresh, kind="ghost",
             padx=14, pady=7, size=9).pack(side="left")
+        Btn(btnrow, t("modup.check"), self._check_mod_updates, kind="outline",
+            padx=14, pady=7, size=9).pack(side="left", padx=(8, 0))
         tk.Label(btnrow, text=t("local.drag_hint"), bg=CARD, fg=DIM, font=F(8),
                  anchor="e", justify="right").pack(side="right")
 
@@ -2738,6 +3242,70 @@ class App(tk.Tk):
     def _local_refresh(self):
         self._populate_local_rows()
         self.set_status(t("local.refreshed"))
+
+    # ------------------------------------------------------------ 模组更新检查（Modrinth 哈希反查）
+    def _check_mod_updates(self):
+        game_dir = self.current_inst()["game_dir"]
+        win = tk.Toplevel(self)
+        win.title(t("modup.title"))
+        win.configure(bg=BG)
+        win.geometry("760x520")
+        win.transient(self)
+        head = tk.Frame(win, bg=BG)
+        head.pack(fill="x", padx=18, pady=(16, 8))
+        tk.Label(head, text=t("modup.title"), bg=BG, fg=TXT, font=F(14, True)).pack(side="left")
+        status = tk.Label(head, text=t("modup.checking"), bg=BG, fg=SUB, font=F(9))
+        status.pack(side="right")
+        body = tk.Frame(win, bg=BG)
+        body.pack(fill="both", expand=True, padx=18, pady=(0, 16))
+
+        def run():
+            try:
+                updates = modupdates.check_updates(game_dir)
+            except Exception as exc:
+                self.after(0, lambda: status.config(text=t("modup.fail") % str(exc)))
+                return
+            self.after(0, lambda: render(updates))
+
+        def render(updates):
+            for w in body.winfo_children():
+                w.destroy()
+            if not updates:
+                tk.Label(body, text=t("modup.none"), bg=CARD, fg=SUB, font=F(10),
+                         padx=18, pady=22, anchor="w").pack(fill="x")
+                status.config(text=t("modup.done0"))
+                return
+            status.config(text=t("modup.found") % len(updates))
+            area = ScrollArea(body, bg=BG)
+            area.pack(fill="both", expand=True)
+            mods_dir = os.path.join(game_dir, "mods")
+            for item in updates:
+                row = tk.Frame(area.inner, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+                row.pack(fill="x", pady=(0, 8))
+                mid = tk.Frame(row, bg=CARD)
+                mid.pack(side="left", fill="x", expand=True, padx=14, pady=10)
+                tk.Label(mid, text=item["file"], bg=CARD, fg=TXT, font=F(10, True),
+                         anchor="w").pack(anchor="w")
+                tk.Label(mid, text="→ " + item["latest"] + "  ·  " + util.human_size(item["size"]),
+                         bg=CARD, fg=ACC, font=F(9), anchor="w").pack(anchor="w", pady=(2, 0))
+
+                def do_dl(it=item, md=mods_dir):
+                    btn.config(state="disabled", text=t("modup.downloading"))
+
+                    def work():
+                        try:
+                            dest = modupdates.download_update(it, md)
+                            self.after(0, lambda: (btn.config(text=t("modup.done"), state="normal"),
+                                                   self.set_status(t("modup.saved") % os.path.basename(dest))))
+                        except Exception as exc:
+                            self.after(0, lambda: (btn.config(state="normal", text=t("modup.retry")),
+                                                   messagebox.showerror(t("common.v2badge"), str(exc))))
+                    threading.Thread(target=work, daemon=True).start()
+
+                btn = Btn(row, t("modup.download"), do_dl, kind="primary", padx=14, pady=6, size=9)
+                btn.pack(side="right", padx=(8, 14))
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _fmt_ts(self, ts):
         try:
@@ -2973,7 +3541,10 @@ class App(tk.Tk):
             tk.Label(chips, text=txt, bg=CARD3, fg=TXT, font=F(8, True), padx=10, pady=4).pack(side="left", padx=(0, 8))
         btns = tk.Frame(head, bg=CARD)
         btns.pack(fill="x", padx=16, pady=(0, 14))
-        Btn(btns, t("conflict.rescan"), self._conflict_scan_async, kind="primary", padx=20, pady=6, size=9).pack(side="left", padx=(0, 8))
+        self.btn_auto_deps = Btn(btns, t("conflict.auto"), self._conflict_auto_deps,
+                                 kind="primary", padx=18, pady=6, size=9)
+        self.btn_auto_deps.pack(side="left", padx=(0, 8))
+        Btn(btns, t("conflict.rescan"), self._conflict_scan_async, kind="outline", padx=16, pady=6, size=9).pack(side="left", padx=(0, 8))
         Btn(btns, t("conflict.open_mods"), self._conflict_open_mods, kind="ghost", padx=16, pady=6, size=9).pack(side="left")
 
         self.conflict_summary = tk.Label(parent, text="", bg=BG, fg=SUB, font=F(9, True), anchor="w")
@@ -2990,6 +3561,65 @@ class App(tk.Tk):
             os.startfile(mods)
         except Exception as e:
             messagebox.showerror(t("local.open_fail"), str(e))
+
+    # -------------------------------------------------- 一键补齐前置（批量 + 递归）
+    def _conflict_auto_deps(self):
+        """扫描缺失前置 → 逐个从 Modrinth 补装 → 递归补前置的前置。"""
+        if getattr(self, "_auto_deps_running", False):
+            return
+        ctx = getattr(self, "conflict_ctx", None) or self._conflict_context()
+        self.conflict_ctx = ctx
+        self._auto_deps_running = True
+        btn = getattr(self, "btn_auto_deps", None)
+        if btn is not None:
+            btn.config(text=t("conflict.auto.busy"), state="disabled")
+        self.set_status(t("conflict.auto.busy"))
+        gd, mv, ld = ctx.get("game_dir"), ctx.get("mc_version", ""), ctx.get("loader", "")
+
+        def work():
+            try:
+                res = conflictcheck.auto_install_deps(
+                    gd, mv, ld, status=lambda s: self.after(0, lambda s=s: self.set_status(s)))
+            except Exception as e:
+                self.after(0, lambda: self._conflict_auto_done(None, str(e)))
+                return
+            self.after(0, lambda: self._conflict_auto_done(res, None))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _conflict_auto_done(self, res, err):
+        self._auto_deps_running = False
+        btn = getattr(self, "btn_auto_deps", None)
+        if btn is not None:
+            btn.config(text=t("conflict.auto"), state="normal")
+        if err or res is None:
+            messagebox.showerror(t("conflict.fix.fail"), err or "")
+            return
+        n_inst = len(res.get("installed") or [])
+        n_en = len(res.get("enabled") or [])
+        lines = []
+        if n_inst or n_en:
+            lines.append(t("conflict.auto.done") % (n_inst, n_en))
+            for it in res.get("installed") or []:
+                lines.append("· %s %s" % (it.get("title") or it.get("mod_id"),
+                                          ("(" + str(it["mod_id"]) + ") " if it.get("mod_id") else "")
+                                          + (it.get("version") or "")))
+            for it in res.get("enabled") or []:
+                lines.append("· " + t("conflict.fix.enable") + "：" + str(it.get("mod_id")))
+        else:
+            lines.append(t("conflict.auto.none"))
+        rem = res.get("remaining") or []
+        if rem:
+            lines.append(t("conflict.auto.remain") % (
+                len(rem), "、".join(str(r.get("mod_id")) for r in rem)))
+        failed = res.get("failed") or []
+        if failed:
+            lines.append(t("conflict.auto.fail") % (
+                len(failed),
+                "、".join("%s（%s）" % (f.get("mod_id"), f.get("error")) for f in failed[:6])))
+        self.set_status(lines[0])
+        messagebox.showinfo(t("conflict.install.title"), "\n".join(lines))
+        self._conflict_scan_async()
 
     def _conflict_scan_async(self):
         area = getattr(self, "conflict_area", None)
@@ -3619,6 +4249,7 @@ class App(tk.Tk):
         jr = tk.Frame(s5, bg=CARD)
         jr.pack(fill="x")
         Btn(jr, t("oj.join_export"), self._online_export_servers, kind="primary", padx=18, pady=6, size=9).pack(side="left")
+        Btn(jr, t("oj.servers_manage"), self._online_server_manager, kind="ghost", padx=16, pady=6, size=9).pack(side="left", padx=(8, 0))
         tk.Label(s5, text=t("oj.join_note"), bg=CARD, fg=DIM, font=F(8), anchor="w",
                  justify="left", wraplength=900).pack(fill="x", pady=(10, 0))
 
@@ -3889,6 +4520,74 @@ class App(tk.Tk):
                                         "\n".join("• " + i["msg"] for i in chk["issues"]))
         self.set_status(t("oj.card_generated"))
 
+    # ---------------- servers.dat 列表管理（对标 PCL2 / GDLauncher 服务器管理） ----------------
+    def _online_server_manager(self):
+        path = os.path.join(self.game_dir, "servers.dat")
+        win = tk.Toplevel(self)
+        win.title(t("oj.sm_title"))
+        win.configure(bg=BG)
+        win.geometry("680x520")
+        win.transient(self)
+
+        def load():
+            try:
+                return online.read_servers_dat(path) if os.path.isfile(path) else []
+            except Exception:
+                return []
+
+        servers = load()
+        lb = tk.Listbox(win, bg=CARD, fg=TXT, selectbackground=ACC2, selectforeground=ON_ACC,
+                        relief="flat", bd=0, font=F(10), highlightthickness=0)
+        lb.pack(fill="both", expand=True, padx=18, pady=(16, 10))
+
+        def refresh():
+            lb.delete(0, "end")
+            for s in servers:
+                lb.insert("end", "  %s    %s" % (s.get("name") or "?", s.get("ip") or ""))
+
+        refresh()
+
+        form = tk.Frame(win, bg=BG)
+        form.pack(fill="x", padx=18)
+        tk.Label(form, text=t("oj.sm_name"), bg=BG, fg=SUB, font=F(9)).pack(side="left", padx=(0, 6))
+        name_var = tk.StringVar()
+        tk.Entry(form, textvariable=name_var, bg=CARD2, fg=TXT, insertbackground=TXT, relief="flat",
+                 bd=0, font=F(10), width=16).pack(side="left", ipady=5, padx=(0, 12))
+        tk.Label(form, text=t("oj.sm_ip"), bg=BG, fg=SUB, font=F(9)).pack(side="left", padx=(0, 6))
+        ip_var = tk.StringVar()
+        tk.Entry(form, textvariable=ip_var, bg=CARD2, fg=TXT, insertbackground=TXT, relief="flat",
+                 bd=0, font=F(10), width=22).pack(side="left", ipady=5, padx=(0, 12))
+
+        def persist():
+            online.write_servers_dat(path, servers)
+            self.set_status(t("oj.sm_saved") % path)
+
+        def add():
+            ip = ip_var.get().strip()
+            if not ip or ":" not in ip:
+                messagebox.showwarning(t("oj.sm_title"), t("oj.sm_badip"), parent=win)
+                return
+            servers.append({"name": name_var.get().strip() or ("Server " + ip), "ip": ip, "hidden": False})
+            persist()
+            refresh()
+            name_var.set("")
+            ip_var.set("")
+
+        def delete():
+            sel = lb.curselection()
+            if not sel:
+                return
+            del servers[sel[0]]
+            persist()
+            refresh()
+
+        brow = tk.Frame(win, bg=BG)
+        brow.pack(fill="x", padx=18, pady=12)
+        Btn(brow, t("oj.sm_add"), add, kind="primary", padx=16, pady=6, size=9).pack(side="left")
+        Btn(brow, t("oj.sm_del"), delete, kind="danger", padx=16, pady=6, size=9).pack(side="left", padx=(8, 0))
+        Btn(brow, t("oj.sm_open"), lambda: util.open_path(self.game_dir), kind="quiet",
+            padx=14, pady=6, size=9).pack(side="right")
+
     # ---------------- servers.dat 导出 ----------------
     def _online_export_servers(self):
         host = self.online_join_host.get().strip()
@@ -3978,7 +4677,16 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------ 投票
     def _page_poll(self):
+        import time
         data = poll.state()
+        online = bool(data.get("online"))
+        # 首次进入或缓存超过 5 分钟：后台同步服务端最新票数（不阻塞界面）
+        stale = (data.get("updated") or 0) == 0 or (time.time() - (data.get("updated") or 0)) > 300
+        if stale and not getattr(self, "_poll_refreshing", False):
+            self._poll_refreshing = True
+            self.set_status(t("poll.refreshing"))
+            poll.refresh_async(self._poll_refreshed)
+
         ranking = poll.ranking(data)
         top = tk.Frame(self.page_host, bg=BG)
         top.pack(fill="x", pady=(0, 14))
@@ -3989,7 +4697,19 @@ class App(tk.Tk):
             tk.Label(c, text=str(val), bg=CARD, fg=color, font=F(16, True), padx=18, pady=10).pack(anchor="w")
             tk.Label(c, text=cap, bg=CARD, fg=SUB, font=F(8), padx=18, pady=6).pack(anchor="w")
 
-        Btn(top, t("poll.reset"), lambda: self._reset_votes(), kind="quiet", padx=14, pady=6, size=8).pack(side="right")
+        # 在线状态指示（真实显示服务端可达性，不假装在线）
+        c = tk.Frame(top, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        c.pack(side="left", padx=(0, 12))
+        tk.Label(c, text="●", bg=CARD, fg=(ACC if online else DANGER), font=F(16, True),
+                 padx=18, pady=10).pack(anchor="w")
+        tk.Label(c, text=t("poll.online") if online else t("poll.retry"),
+                 bg=CARD, fg=SUB, font=F(8), padx=18, pady=6).pack(anchor="w")
+
+        Btn(top, t("poll.reset"), lambda: self._reset_votes(), kind="quiet",
+            padx=14, pady=6, size=8).pack(side="right")
+        if not online:
+            Btn(top, t("poll.retry"), lambda: self._retry_poll(), kind="outline",
+                padx=14, pady=6, size=8).pack(side="right", padx=(0, 8))
 
         area = ScrollArea(self.page_host, bg=BG)
         area.pack(fill="both", expand=True)
@@ -4031,19 +4751,71 @@ class App(tk.Tk):
             b.pack(side="right", padx=(12, 0))
             if voted:
                 b.disable(t("poll.voted"))
+            elif not online:
+                # 离线时禁用投票，但已投项仍显示"已投"
+                b.disable(t("poll.retry"))
 
-        tk.Label(area.inner, text=t("poll.note"), bg=BG, fg=DIM, font=F(8),
+        note = t("poll.offline") if not online else t("poll.note")
+        tk.Label(area.inner, text=note, bg=BG, fg=(DANGER if not online else DIM), font=F(8),
                  anchor="w", wraplength=860, justify="left").pack(fill="x", pady=(6, 16))
 
+    def _poll_refreshed(self, ok, err):
+        """后台 refresh 完成（已切回主线程）"""
+        self._poll_refreshing = False
+        # 仅在还停在投票页时重绘，避免用户已切走时的闪烁
+        if self.page == "poll":
+            self.show_page("poll")
+        self.set_status(t("poll.online") if ok else (t("poll.retry") + " · " + (err or "")))
+
+    def _retry_poll(self):
+        if getattr(self, "_poll_refreshing", False):
+            return
+        self._poll_refreshing = True
+        self.set_status(t("poll.refreshing"))
+        poll.refresh_async(self._poll_refreshed)
+
     def _vote(self, fid):
-        ok, count = poll.vote(fid)
+        if getattr(self, "_vote_busy", False):
+            return
+        if not poll.is_online():
+            self.set_status(t("poll.failed"))
+            return
+        self._vote_busy = True
+        self.set_status(t("poll.voting"))
+
+        def work():
+            ok, _count = poll.vote(fid)
+            self.after(0, lambda: self._vote_done(ok))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _vote_done(self, ok):
+        self._vote_busy = False
         self.show_page("poll")
-        self.set_status(t("poll.thanks") if ok else t("poll.already"))
+        if not poll.is_online():
+            self.set_status(t("poll.failed"))
+        else:
+            self.set_status(t("poll.thanks") if ok else t("poll.already"))
 
     def _reset_votes(self):
-        poll.reset_mine()
+        if getattr(self, "_vote_busy", False):
+            return
+        if not poll.is_online():
+            self.set_status(t("poll.failed"))
+            return
+        self._vote_busy = True
+        self.set_status(t("poll.voting"))
+
+        def work():
+            poll.reset_mine()
+            self.after(0, lambda: self._reset_done())
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _reset_done(self):
+        self._vote_busy = False
         self.show_page("poll")
-        self.set_status(t("poll.resetdone"))
+        self.set_status(t("poll.resetdone") if poll.is_online() else t("poll.failed"))
 
     # ------------------------------------------------------------ 设置
     def _page_settings(self):
@@ -4082,11 +4854,13 @@ class App(tk.Tk):
                  anchor="w").pack(anchor="w", pady=(0, 6))
         row = tk.Frame(box, bg=CARD)
         row.pack(fill="x")
-        cur_theme = self.cfg.get("theme") or "dark"
-        for key in ("dark", "light", "midnight", "system"):
+        cur_theme = self.cfg.get("theme") or theme.DEFAULT_THEME
+        for key in ("aurora", "dark", "light", "midnight", "system"):
             Btn(row, t("theme." + key), lambda k=key: self.switch_theme(k),
                 kind="primary" if key == cur_theme else "ghost",
                 padx=14, pady=6, size=9).pack(side="left", padx=(0, 8))
+        Btn(row, t("settings.resetappearance"), self.reset_appearance, kind="outline",
+            padx=14, pady=6, size=9).pack(side="right")
 
         tk.Label(box, text=t("settings.accent"), bg=CARD, fg=SUB, font=F(8),
                  anchor="w").pack(anchor="w", pady=(14, 6))
@@ -4099,6 +4873,92 @@ class App(tk.Tk):
                             highlightbackground=(TXT if key == cur_accent else cols[0]))
             chip.pack(side="left", padx=(0, 10))
             chip.bind("<ButtonRelease-1>", lambda e, k=key: self.switch_accent(k))
+        # v1.12.0：任意自选色（对标 BakaXL 的自由配色）
+        Btn(arow, t("settings.customaccent"), self.pick_accent_color, kind="quiet",
+            padx=12, pady=6, size=8).pack(side="left", padx=(4, 0))
+
+        # 启动与窗口（对标 PCL2「启动」分类）
+        box = section(t("settings.window"))
+        row = tk.Frame(box, bg=CARD)
+        row.pack(fill="x")
+        tk.Label(row, text=t("settings.winsize"), bg=CARD, fg=TXT, font=F(10)).pack(side="left", padx=(0, 14))
+        self.w_var = tk.StringVar(value=str(cur.get("width") or 854))
+        self.h_var = tk.StringVar(value=str(cur.get("height") or 480))
+        self._size_entries = []
+        for var in (self.w_var, self.h_var):
+            en = tk.Entry(row, textvariable=var, bg=CARD2, fg=TXT, insertbackground=TXT,
+                          relief="flat", bd=0, highlightthickness=1, highlightbackground=LINE,
+                          highlightcolor=ACC, font=F(10), width=6, justify="center")
+            en.pack(side="left", ipady=5, padx=(0, 6))
+            self._size_entries.append(en)
+            if var is self.w_var:
+                tk.Label(row, text="×", bg=CARD, fg=SUB, font=F(9)).pack(side="left", padx=(0, 6))
+        Btn(row, t("common.save"), self._save_winsize, kind="ghost",
+            padx=14, pady=5, size=9).pack(side="left", padx=(8, 0))
+
+        fs = {"on": bool(cur.get("fullscreen"))}
+        frow = tk.Frame(box, bg=CARD)
+        frow.pack(fill="x", pady=(14, 0))
+        tk.Label(frow, text=t("settings.fullscreen"), bg=CARD, fg=TXT,
+                 font=F(10)).pack(side="left")
+        ftog = Btn(frow, t("settings.on") if fs["on"] else t("settings.off"),
+                   kind="primary" if fs["on"] else "ghost", padx=16, pady=5, size=9)
+        ftog.pack(side="right")
+
+        def flip_fs():
+            fs["on"] = not fs["on"]
+            try:
+                instances.update(self.cfg, self.current_inst()["id"], fullscreen=fs["on"])
+            except Exception as ex:
+                self.set_status(str(ex))
+                return
+            ftog.set_kind("primary" if fs["on"] else "ghost")
+            ftog.config(text=t("settings.on") if fs["on"] else t("settings.off"))
+
+        ftog.command = flip_fs
+        tk.Label(box, text=t("settings.fullscreen.desc"), bg=CARD, fg=SUB, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
+
+        # v1.14.0 低配模式（对标 GDLauncher Potato PC）
+        potato = bool(self.cfg.get("potato_mode"))
+        prow = tk.Frame(box, bg=CARD)
+        prow.pack(fill="x", pady=(14, 0))
+        tk.Label(prow, text=t("settings.potato"), bg=CARD, fg=TXT, font=F(10)).pack(side="left")
+        ptog = Btn(prow, t("settings.on") if potato else t("settings.off"),
+                   kind="primary" if potato else "ghost", padx=14, pady=5, size=9)
+        ptog.pack(side="right")
+
+        def flip_potato():
+            self.cfg["potato_mode"] = not bool(self.cfg.get("potato_mode"))
+            util.save_config(self.cfg)
+            ptog.set_kind("primary" if self.cfg["potato_mode"] else "ghost")
+            ptog.config(text=t("settings.on") if self.cfg["potato_mode"] else t("settings.off"))
+
+        ptog.command = flip_potato
+        tk.Label(box, text=t("settings.potato.desc"), bg=CARD, fg=SUB, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
+
+        # JVM 参数 / 游戏附加参数（对标 PCL2 的启动参数编辑）
+        box = section(t("settings.jvmargs"))
+        self.jvm_var = tk.StringVar(value=cur.get("jvm_args") or "")
+        e = tk.Entry(box, textvariable=self.jvm_var, bg=CARD2, fg=TXT, insertbackground=TXT,
+                     relief="flat", bd=0, highlightthickness=1, highlightbackground=LINE,
+                     highlightcolor=ACC, font=F(9))
+        e.pack(fill="x", ipady=6)
+        tk.Label(box, text=t("settings.jvmargs.desc"), bg=CARD, fg=SUB, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(6, 0))
+
+        tk.Label(box, text=t("settings.gameargs"), bg=CARD, fg=SUB, font=F(8, True),
+                 anchor="w").pack(anchor="w", pady=(14, 6))
+        self.gargs_var = tk.StringVar(value=cur.get("game_args") or "")
+        e2 = tk.Entry(box, textvariable=self.gargs_var, bg=CARD2, fg=TXT, insertbackground=TXT,
+                      relief="flat", bd=0, highlightthickness=1, highlightbackground=LINE,
+                      highlightcolor=ACC, font=F(9))
+        e2.pack(fill="x", ipady=6)
+        tk.Label(box, text=t("settings.gameargs.desc"), bg=CARD, fg=SUB, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(6, 0))
+        Btn(box, t("common.save"), self._save_args, kind="ghost",
+            padx=14, pady=5, size=9).pack(anchor="w", pady=(12, 0))
 
         # 内存（作用于当前实例）
         box = section(t("settings.memory"))
@@ -4154,6 +5014,18 @@ class App(tk.Tk):
             lambda: util.open_path(os.path.join(self.game_dir, "logs")),
             kind="quiet", padx=14, pady=5, size=9).pack(anchor="w", pady=(10, 0))
 
+        # 缓存清理
+        box = section(t("settings.cache"))
+        crow = tk.Frame(box, bg=CARD)
+        crow.pack(fill="x")
+        self.cache_info = tk.Label(crow, text=self._cache_summary(), bg=CARD, fg=SUB,
+                                   font=F(9), anchor="w")
+        self.cache_info.pack(side="left")
+        Btn(crow, t("settings.cache.clear"), self._clear_cache, kind="ghost",
+            padx=14, pady=5, size=9).pack(side="right")
+        tk.Label(box, text=t("settings.cache.desc"), bg=CARD, fg=SUB, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
+
         # 目录
         box = section(t("settings.datadir"))
         row = tk.Frame(box, bg=CARD)
@@ -4173,6 +5045,33 @@ class App(tk.Tk):
                 padx=16, pady=5, size=9).pack(side="left", padx=(0, 8))
         tk.Label(box, text=t("perf.download.desc"), bg=CARD, fg=SUB, font=F(8),
                  wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
+
+        wrow = tk.Frame(box, bg=CARD)
+        wrow.pack(fill="x", pady=(14, 0))
+        tk.Label(wrow, text=t("settings.workers"), bg=CARD, fg=TXT,
+                 font=F(10)).pack(side="left", padx=(0, 14))
+        self.workers_var = tk.StringVar(value=str(self.cfg.get("download_workers") or 16))
+        en = tk.Entry(wrow, textvariable=self.workers_var, bg=CARD2, fg=TXT, insertbackground=TXT,
+                      relief="flat", bd=0, highlightthickness=1, highlightbackground=LINE,
+                      highlightcolor=ACC, font=F(10), width=6, justify="center")
+        en.pack(side="left", ipady=5, padx=(0, 10))
+        Btn(wrow, t("common.save"), self._save_workers, kind="ghost",
+            padx=14, pady=5, size=9).pack(side="left")
+        tk.Label(box, text=t("settings.workers.desc"), bg=CARD, fg=SUB, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
+
+        # v1.13.0：实测择优——展示各下载源的历史吞吐（auto 模式据此排序）
+        try:
+            speeds = downloader.speed_table()
+        except Exception:
+            speeds = {}
+        if speeds:
+            txt = "  ·  ".join("%s %.1f MB/s" % (k, v) for k, v in
+                               sorted(speeds.items(), key=lambda kv: -kv[1])[:4])
+        else:
+            txt = t("perf.speed.none")
+        tk.Label(box, text=t("perf.speed.label") + " " + txt, bg=CARD, fg=DIM, font=F(8),
+                 anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(6, 0))
 
         # 批次5：共享内容池
         box = section(t("perf.pool"))
@@ -4220,11 +5119,134 @@ class App(tk.Tk):
         tk.Label(box, text=t("perf.protocol.desc"), bg=CARD, fg=SUB, font=F(8),
                  wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
 
+        # 批次8：检查更新（后台静默自检 + 手动按钮；多源并发，失败不打扰）
+        box = section(t("update.section"))
+        row = tk.Frame(box, bg=CARD)
+        row.pack(fill="x")
+        tk.Label(row, text="%s：v%s" % (t("update.current"), __version__), bg=CARD, fg=TXT,
+                 font=F(10), anchor="w").pack(side="left")
+        Btn(row, t("update.check"), self._check_update_manual, kind="primary",
+            padx=16, pady=5, size=9).pack(side="right")
+        # 结果行：优先展示最近一次检查（含启动自检）的结论
+        res = getattr(self, "_update_check_result", None)
+        if res is None:
+            res_txt = t("update.checking") if getattr(self, "_update_checking", False) else "—"
+        else:
+            res_txt = res
+        tk.Label(box, text=res_txt, bg=CARD, fg=SUB, font=F(9), anchor="w",
+                 wraplength=680, justify="left").pack(anchor="w", pady=(8, 0))
+        # 有可下载的新版本时给出下载入口
+        info = getattr(self, "_update_info", None)
+        if info and updater.is_newer(info.get("version"), __version__):
+            dlrow = tk.Frame(box, bg=CARD)
+            dlrow.pack(fill="x", pady=(10, 0))
+            Btn(dlrow, t("update.download") + "  (%s)" % (info.get("name") or "exe"),
+                self._start_download, kind="primary", padx=16, pady=6, size=9).pack(side="left")
+            if getattr(self, "_update_file", None):
+                Btn(dlrow, t("update.openfolder"), lambda: util.open_path(os.path.dirname(self._update_file)),
+                    kind="ghost", padx=12, pady=6, size=9).pack(side="left", padx=(10, 0))
+        self.update_prog_lab = None
+
         # 关于
         box = section(t("settings.about"))
-        tk.Label(box, text="MC Lite 正式版 v1.9.0  ·  MIT  ·  Python + tkinter", bg=CARD, fg=TXT,
-                 font=F(10, True), anchor="w").pack(anchor="w")
+        tk.Label(box, text="MC Lite 正式版 v%s  ·  MIT  ·  Python + tkinter" % __version__,
+                 bg=CARD, fg=TXT, font=F(10, True), anchor="w").pack(anchor="w")
         tk.Label(box, text=t("settings.about.text"), bg=CARD, fg=SUB, font=F(9), anchor="w").pack(anchor="w", pady=(4, 0))
+
+    # ------------------------------------------------------------ 更新检查（批次8）
+    def _auto_check_update(self):
+        """启动后静默检查：失败不打扰；发现新版本在状态栏提示一次"""
+        self._check_update(manual=False)
+
+    def _check_update_manual(self):
+        self._check_update(manual=True)
+
+    def _check_update(self, manual):
+        if getattr(self, "_update_checking", False):
+            return
+        self._update_checking = True
+        if manual:
+            self._update_check_result = t("update.checking")
+            if self.page == "settings":
+                self.show_page("settings")
+
+        def work():
+            try:
+                info, src = updater.check_latest(timeout=10, local_version=__version__)
+            except Exception as e:
+                info, src = None, str(e)
+            self.after(0, lambda: self._update_checked(info, src, manual))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_checked(self, info, src, manual):
+        self._update_checking = False
+        self._update_info = info
+        self._update_source = src or ""
+        if info is None:
+            self._update_check_result = t("update.failed")
+            if manual:
+                self.set_status(t("update.failed"))
+                if self.page == "settings":
+                    self.show_page("settings")
+            return
+        if updater.is_newer(info.get("version"), __version__):
+            self._update_check_result = "%s · %s" % (
+                t("update.found", v="v" + info["version"]), t("update.src", s=src))
+            self.set_status(t("update.autofound", v="v" + info["version"]) if not manual
+                            else t("update.found", v="v" + info["version"]))
+        else:
+            self._update_check_result = t("update.latest")
+            if manual:
+                self.set_status(t("update.latest"))
+        if self.page == "settings":
+            self.show_page("settings")
+
+    def _start_download(self):
+        info = getattr(self, "_update_info", None)
+        if not info or getattr(self, "_downloading", False):
+            return
+        self._downloading = True
+        dest_dir = os.path.join(util.app_root(), "updates")
+        os.makedirs(dest_dir, exist_ok=True)
+        dest = os.path.join(dest_dir, info.get("name") or "MC-Lite-update.exe")
+        expect_hash = info.get("sha256")
+
+        def progress(done, total):
+            pct = int(done * 100 / total) if total else 0
+            self.after(0, lambda: self.set_status(t("update.downloading", p=pct)))
+
+        def work():
+            ok, err, used = False, "", ""
+            for name, url in updater.download_urls(info):
+                ok, err = updater.download(url, dest, progress_cb=progress)
+                if ok:
+                    used = name
+                    break
+            if not ok:
+                self.after(0, lambda: self._download_done(None, err))
+                return
+            verified = updater.verify_sha256(dest, expect_hash)
+            if verified is False:
+                try:
+                    os.remove(dest)
+                except Exception:
+                    pass
+                self.after(0, lambda: self._download_done(None, "verify"))
+                return
+            self.after(0, lambda: self._download_done(dest, used, verified))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _download_done(self, path, err, verified=None):
+        self._downloading = False
+        if path is None:
+            self.set_status(t("update.verifyfail") if err == "verify" else str(err))
+            return
+        self._update_file = path
+        self.set_status(t("update.done") if verified else t("update.nohash"))
+        if self.page == "settings":
+            self.show_page("settings")
 
     def _save_memory(self):
         try:
@@ -4239,6 +5261,116 @@ class App(tk.Tk):
             return
         self.game_dir = self.current_inst()["game_dir"]
         self.set_status(t("common.saved"))
+
+    def _save_winsize(self):
+        try:
+            w = int(self.w_var.get())
+            h = int(self.h_var.get())
+        except Exception:
+            self.set_status(t("common.badinput"))
+            return
+        if w < 320 or h < 240:
+            self.set_status(t("common.badinput"))
+            return
+        try:
+            instances.update(self.cfg, self.current_inst()["id"], width=w, height=h)
+        except Exception as e:
+            self.set_status(str(e))
+            return
+        self.set_status(t("common.saved"))
+
+    def _save_args(self):
+        try:
+            instances.update(self.cfg, self.current_inst()["id"],
+                             jvm_args=self.jvm_var.get(), game_args=self.gargs_var.get())
+        except Exception as e:
+            self.set_status(str(e))
+            return
+        self.set_status(t("common.saved"))
+
+    def _save_workers(self):
+        try:
+            n = downloader.set_workers(self.workers_var.get())
+        except Exception:
+            self.set_status(t("common.badinput"))
+            return
+        self.cfg["download_workers"] = n
+        util.save_config(self.cfg)
+        self.workers_var.set(str(n))
+        self.set_status(t("common.saved"))
+
+    def _cache_targets(self):
+        """缓存清理涉及的位置：图标/内容池缓存、预热缓存、下载残留"""
+        out = [os.path.join(util.app_root(), "cache")]
+        try:
+            out.append(prewarm.cache_path(self.game_dir))
+        except Exception:
+            pass
+        return out
+
+    def _cache_size(self):
+        n, size = 0, 0
+        for p in self._cache_targets():
+            if os.path.isfile(p):
+                try:
+                    size += os.path.getsize(p)
+                    n += 1
+                except Exception:
+                    pass
+            elif os.path.isdir(p):
+                for base, _dirs, files in os.walk(p):
+                    for fn in files:
+                        try:
+                            size += os.path.getsize(os.path.join(base, fn))
+                            n += 1
+                        except Exception:
+                            pass
+        return n, size
+
+    def _cache_summary(self):
+        n, size = self._cache_size()
+        return t("settings.cache.size") % (util.human_size(size) if n else "0 B")
+
+    def _clear_cache(self):
+        import shutil as _sh
+        removed, freed = 0, 0
+        for p in self._cache_targets():
+            if os.path.isfile(p):
+                try:
+                    freed += os.path.getsize(p)
+                    os.remove(p)
+                    removed += 1
+                except Exception:
+                    pass
+            elif os.path.isdir(p):
+                for base, _dirs, files in os.walk(p):
+                    for fn in files:
+                        try:
+                            freed += os.path.getsize(os.path.join(base, fn))
+                            removed += 1
+                        except Exception:
+                            pass
+                _sh.rmtree(p, ignore_errors=True)
+        # 下载残留：版本库里的 .part / .parts.json
+        game = self.game_dir
+        for base, _dirs, files in os.walk(game):
+            depth = base.count(os.sep) - game.count(os.sep)
+            if depth > 4:
+                continue
+            for fn in files:
+                if ".part" in fn or fn.endswith(".parts.json"):
+                    p = os.path.join(base, fn)
+                    try:
+                        freed += os.path.getsize(p)
+                        os.remove(p)
+                        removed += 1
+                    except Exception:
+                        pass
+        self.set_status(t("settings.cache.done") % (removed, util.human_size(freed)))
+        try:
+            self.cache_info.config(text=self._cache_summary())
+        except Exception:
+            pass
 
     def _pick_java(self):
         p = filedialog.askopenfilename(title=t("settings.pickjava"), filetypes=[("javaw.exe", "*.exe")])

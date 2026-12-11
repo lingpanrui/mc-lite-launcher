@@ -20,6 +20,7 @@ import os
 import threading
 import time
 import urllib.request
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 from . import util
@@ -27,7 +28,27 @@ from . import util
 BMCL_BASE = "https://bmclapi2.bangbang93.com"
 CHUNK_MIN = 2 * 1024 * 1024      # 小于 2MB 不分片
 DEFAULT_THREADS = 8
+WORKERS = 16                     # 多文件并发数（设置页「下载并发」可改）
 _CHUNK_RETRIES = 5
+
+
+def set_workers(n):
+    """设置多文件下载并发数（1~32），返回生效值"""
+    global WORKERS
+    try:
+        v = int(n)
+    except (TypeError, ValueError):
+        v = 16
+    WORKERS = max(1, min(32, v))
+    return WORKERS
+
+
+def apply_config(cfg):
+    """按 config.json 的 download_workers 落地并发数"""
+    try:
+        return set_workers((cfg or {}).get("download_workers") or WORKERS)
+    except Exception:
+        return WORKERS
 
 
 # ---------------------------------------------------------------- 源映射
@@ -63,17 +84,28 @@ def bmcl_client_url(mc_version):
 
 
 def candidate_urls(url, source="auto", bmcl_url=None):
-    """按 source 生成有序候选 URL（去重）。source: official / bmcl / auto。"""
+    """按 source 生成有序候选 URL（去重）。
+
+    v1.13.0：auto 改「实测择优」—— 官方源与 BMCLAPI 按历史吞吐量排序，
+    新机器没有样本时仍保持官方优先，跑几次后自动切到更快的那个。
+    """
     url = str(url or "")
     bmcl_url = bmcl_url or None
     if source == "official":
         out = [url]
     elif source == "bmcl":
         out = [bmcl_url or url]
-    else:  # auto：官方优先，失败回退 BMCL
+    else:  # auto
         out = [url]
         if bmcl_url and bmcl_url != url:
             out.append(bmcl_url)
+        speeds = _SPEED
+        if len(out) > 1:
+            def score(u):
+                host = _host(u)
+                sp = speeds.get(host)
+                return (1, sp) if sp else (0, 0)  # 有样本的排前面，样本内按速度降序
+            out.sort(key=score, reverse=True)
     seen, res = set(), []
     for u in out:
         if u and u not in seen:
@@ -83,6 +115,49 @@ def candidate_urls(url, source="auto", bmcl_url=None):
 
 
 # ---------------------------------------------------------------- 探测
+def _host(url):
+    try:
+        return urllib.parse.urlparse(url).hostname or ""
+    except Exception:
+        return ""
+
+
+_SPEED = {}
+_SPEED_PATH = os.path.join(util.app_root(), "source_speed.json")
+
+
+def _load_speed():
+    global _SPEED
+    try:
+        data = util.read_json(_SPEED_PATH, {}) or {}
+        if isinstance(data, dict):
+            _SPEED = {k: float(v) for k, v in data.items() if isinstance(v, (int, float))}
+    except Exception:
+        _SPEED = {}
+
+
+def _record_speed(url, size, seconds):
+    """按主机记录吞吐（EWMA 0.6 新 / 0.4 旧），供下次 auto 选源用"""
+    host = _host(url)
+    if not host or seconds <= 0 or size <= 0:
+        return
+    mbps = size / 1024 / 1024 / seconds
+    old = _SPEED.get(host)
+    _SPEED[host] = round(mbps if old is None else old * 0.4 + mbps * 0.6, 3)
+    try:
+        util.write_json(_SPEED_PATH, _SPEED)
+    except Exception:
+        pass
+
+
+def speed_table():
+    """给设置页展示用：{host: MB/s}"""
+    return dict(_SPEED)
+
+
+_load_speed()
+
+
 def _open_range(url, start, end, timeout=30):
     req = urllib.request.Request(
         url, headers={"User-Agent": util.USER_AGENT, "Range": "bytes=%d-%d" % (start, end)}
@@ -261,8 +336,14 @@ def fetch(url, dest, expected_sha1=None, threads=DEFAULT_THREADS, source="auto",
     candidates = candidate_urls(url, source=source, bmcl_url=bmcl_url)
     last_err = None
     for i, cand in enumerate(candidates):
+        t0 = time.time()
         try:
-            return _fetch_one(cand, dest, expected_sha1, threads, on_progress, timeout)
+            res = _fetch_one(cand, dest, expected_sha1, threads, on_progress, timeout)
+            try:
+                _record_speed(cand, os.path.getsize(dest), time.time() - t0)
+            except Exception:
+                pass
+            return res
         except Exception as e:
             last_err = e
             # 失败源的半成品片段保留，便于换源/重试续传；继续下一个候选

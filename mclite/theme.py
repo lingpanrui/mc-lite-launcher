@@ -51,6 +51,36 @@ PALETTES = {
         "WARN": "#f0b429",
         "DANGER": "#e06c75",
     },
+    # v1.11.5 新默认「极光」：蓝紫冷调 + 更强的层次，配合液态玻璃顶栏
+    "aurora": {
+        "BG": "#0a0e17",
+        "SIDEBAR": "#0d1220",
+        "SIDEBAR_ON": "#151d2e",
+        "CARD": "#111827",
+        "CARD2": "#182135",
+        "CARD3": "#212d45",
+        "LINE": "#26334d",
+        "TXT": "#eef3fd",
+        "SUB": "#94a4c0",
+        "DIM": "#64748b",
+        "WARN": "#f5b544",
+        "DANGER": "#ef6b73",
+    },
+    # 极光浅色：冷白 + 蓝紫边框
+    "aurora_light": {
+        "BG": "#f4f6fb",
+        "SIDEBAR": "#eaeef8",
+        "SIDEBAR_ON": "#dde4f4",
+        "CARD": "#ffffff",
+        "CARD2": "#f0f4fc",
+        "CARD3": "#e2e9f7",
+        "LINE": "#dce4f3",
+        "TXT": "#101728",
+        "SUB": "#55627a",
+        "DIM": "#8894ab",
+        "WARN": "#c8860d",
+        "DANGER": "#d0453f",
+    },
 }
 
 # 强调色：(主色, 按下色, 悬停色, 主色上的前景色)
@@ -69,7 +99,11 @@ LIGHT_ACCENTS = {
     "orange": ("#d97706", "#bf6905", "#e8890f", "#ffffff"),
 }
 
-THEME_NAMES = ["dark", "light", "midnight", "system"]
+THEME_NAMES = ["aurora", "dark", "light", "midnight", "system"]
+
+# 「重置外观」回到的出厂设定
+DEFAULT_THEME = "aurora"
+DEFAULT_ACCENT = "green"
 
 
 def system_dark():
@@ -88,21 +122,53 @@ def system_dark():
 
 def resolve(cfg):
     """返回实际主题名（system 会解析成 dark / light）"""
-    name = (cfg or {}).get("theme") or "dark"
+    name = (cfg or {}).get("theme") or DEFAULT_THEME
     if name == "system":
-        return "light" if not system_dark() else "dark"
+        return "aurora" if system_dark() else "aurora_light"
     if name not in PALETTES:
-        return "dark"
+        return DEFAULT_THEME
     return name
+
+
+def _hex2rgb(h):
+    h = (h or "").lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+    except Exception:
+        return (61, 220, 132)
+
+
+def _rgb2hex(rgb):
+    return "#%02x%02x%02x" % tuple(max(0, min(255, int(c))) for c in rgb)
+
+
+def _shift(h, factor):
+    """factor < 1 变暗，> 1 变亮"""
+    return _rgb2hex([c * factor for c in _hex2rgb(h)])
+
+
+def custom_accent(color):
+    """由用户自选色生成 (主色, 按下色, 悬停色, 前景色)"""
+    r, g, b = _hex2rgb(color)
+    luma = (0.2126 * r + 0.7152 * g + 0.0722 * b)
+    on = "#0b0f16" if luma > 140 else "#ffffff"
+    return (color, _shift(color, 0.86), _shift(color, 1.14), on)
 
 
 def load(cfg):
     """取一套可用配色，键名与 ui_v2 的模块常量保持一致"""
     name = resolve(cfg)
     accent = (cfg or {}).get("accent") or "green"
-    if accent not in ACCENTS:
-        accent = "green"
-    acc, acc2, acc_hover, on_acc = (LIGHT_ACCENTS if name == "light" else ACCENTS)[accent]
+    custom = (cfg or {}).get("accent_custom") or ""
+    if accent == "custom" and custom:
+        acc, acc2, acc_hover, on_acc = custom_accent(custom)
+    else:
+        if accent not in ACCENTS:
+            accent = "green"
+        acc, acc2, acc_hover, on_acc = (
+            LIGHT_ACCENTS if name in ("light", "aurora_light") else ACCENTS)[accent]
 
     th = dict(PALETTES[name])
     th.update(ACC=acc, ACC2=acc2, ACC_HOVER=acc_hover, ON_ACC=on_acc,
