@@ -18,6 +18,8 @@ import os
 import re
 import shutil
 import time
+import urllib.parse
+import urllib.request
 import zipfile
 
 from . import modrinth, util
@@ -406,3 +408,187 @@ def install_mrpack(pack_path, game_dir, status=None, progress=None,
     status("整合包安装结束：成功 %d / 跳过 %d / 失败 %d / overrides %d" % (
         result["success"], result["skipped"], len(result["failed_files"]), result["overrides"]))
     return result
+
+
+# ---------------------------------------------------------------- 整合包更新（保留配置）
+def _backup_config_for_update(game_dir, stamp):
+    """更新前把 config/defaultconfigs/选项文件备份到 backups/mrpack-update-<stamp>.zip。"""
+    backup_dir = os.path.join(game_dir, "backups")
+    os.makedirs(backup_dir, exist_ok=True)
+    zp = os.path.join(backup_dir, "mrpack-update-%s.zip" % stamp)
+    n = 0
+    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as zf:
+        for d in ("config", "defaultconfigs"):
+            root = os.path.join(game_dir, d)
+            if os.path.isdir(root):
+                for r, _ds, files in os.walk(root):
+                    for fn in files:
+                        full = os.path.join(r, fn)
+                        arc = os.path.relpath(full, game_dir).replace(os.sep, "/")
+                        try:
+                            zf.write(full, arc)
+                            n += 1
+                        except OSError:
+                            pass
+        for fn in ("options.txt", "servers.dat", "optionsshaders.txt"):
+            full = os.path.join(game_dir, fn)
+            if os.path.isfile(full):
+                try:
+                    zf.write(full, fn)
+                    n += 1
+                except OSError:
+                    pass
+    return zp, n
+
+
+def update_mrpack(pack_path, game_dir, status=None, progress=None, include_optional=False):
+    """用新版 .mrpack 更新实例：只增改 index 声明的文件，保留现有 config/saves。
+
+    安全策略：
+    - 更新前自动备份 config/defaultconfigs/options 到 backups/；
+    - 已存在且 sha1 一致的文件跳过，不一致才下载覆盖；
+    - overrides 只补缺失文件，绝不覆盖已有配置；
+    - 不删除 index 之外的用户模组（避免误删手动安装的内容）。
+    """
+    status = status or (lambda s: None)
+    progress = progress or (lambda f: None)
+    pack_path = os.path.abspath(pack_path)
+    game_dir = os.path.abspath(game_dir)
+    os.makedirs(game_dir, exist_ok=True)
+
+    index, overrides = parse_mrpack(pack_path)
+    files = index.get("files") or []
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    status("备份现有配置…")
+    backup_zip, backed = _backup_config_for_update(game_dir, stamp)
+
+    result = {
+        "pack_name": index.get("name") or "",
+        "version_id": index.get("versionId") or "",
+        "total": len(files),
+        "updated": 0,
+        "unchanged": 0,
+        "failed_files": [],
+        "overrides_added": 0,
+        "overrides_kept": 0,
+        "backup": backup_zip,
+        "backed_files": backed,
+    }
+
+    total = max(1, len(files))
+    done = 0
+    for entry in files:
+        path = entry.get("path") or ""
+        if not file_installable(entry, include_optional=include_optional):
+            done += 1
+            continue
+        target = safe_join(game_dir, path)
+        if target is None:
+            result["failed_files"].append({"path": path, "error": "非法路径（穿越/绝对路径）"})
+            done += 1
+            continue
+        downloads = entry.get("downloads") or []
+        url = downloads[0] if downloads else None
+        if not url:
+            result["failed_files"].append({"path": path, "error": "缺少下载地址"})
+            done += 1
+            continue
+        sha1 = (entry.get("hashes") or {}).get("sha1")
+        size = entry.get("fileSize")
+        try:
+            if util.file_ok(target, size, sha1):
+                result["unchanged"] += 1
+            else:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                util.download_file(url, target, expected_sha1=sha1,
+                                   desc=os.path.basename(path), retries=2, timeout=45)
+                result["updated"] += 1
+        except Exception as e:
+            result["failed_files"].append({"path": path, "error": str(e)})
+        done += 1
+        progress(0.05 + 0.75 * done / total)
+        status("更新文件 %d/%d：%s" % (done, len(files), os.path.basename(path)))
+
+    # overrides：只补缺失，不覆盖已有配置
+    if overrides:
+        with zipfile.ZipFile(pack_path) as zf:
+            for name in overrides:
+                norm = name.replace("\\", "/")
+                rel = norm[len("overrides/"):] if norm.startswith("overrides/") else norm
+                target = safe_join(game_dir, rel)
+                if target is None:
+                    continue
+                if os.path.exists(target):
+                    result["overrides_kept"] += 1
+                    continue
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                with zf.open(name) as src, open(target, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                result["overrides_added"] += 1
+
+    progress(1.0)
+    try:
+        util.write_json(os.path.join(game_dir, "mclite-modpack-update.json"), {
+            "format": "mclite-modpack-update",
+            "pack_name": result["pack_name"],
+            "version_id": result["version_id"],
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "updated": result["updated"],
+            "unchanged": result["unchanged"],
+            "failed": len(result["failed_files"]),
+            "backup": os.path.basename(backup_zip),
+        })
+    except Exception:
+        pass
+    status("整合包更新结束：更新 %d / 未变 %d / 失败 %d / 保留配置 %d" % (
+        result["updated"], result["unchanged"], len(result["failed_files"]), result["overrides_kept"]))
+    return result
+
+
+# ---------------------------------------------------------------- CurseForge 可选 API 搜索
+CF_API_BASE = "https://api.curseforge.com/v1"
+CF_LOADER_TYPES = {"fabric": 4, "forge": 1, "neoforge": 6, "quilt": 5}
+
+
+def cf_search(query, api_key, game_version=None, loader=None, limit=20):
+    """用用户自备的 CurseForge API Key 搜索 Minecraft 模组（仅元数据 + 官网链接）。
+
+    Key 免费申请（curseforge.com/developers，邮箱注册，无需实名）；
+    下载仍建议走官网手动下载 + 启动器指纹校验，以符合 CurseForge 分发条款。
+    """
+    if not api_key:
+        raise ValueError("缺少 CurseForge API Key")
+    params = {
+        "gameId": 432,
+        "searchFilter": str(query or ""),
+        "pageSize": int(limit or 20),
+        "sortField": 2,
+        "sortOrder": "desc",
+    }
+    if game_version:
+        params["gameVersion"] = str(game_version)
+    if loader:
+        lt = CF_LOADER_TYPES.get(str(loader).lower())
+        if lt:
+            params["modLoaderType"] = lt
+    url = CF_API_BASE + "/mods/search?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={
+        "x-api-key": str(api_key),
+        "User-Agent": util.USER_AGENT,
+        "Accept": "application/json",
+    })
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    out = []
+    for m in (data.get("data") or []):
+        authors = m.get("authors") or []
+        out.append({
+            "id": m.get("id"),
+            "name": m.get("name") or "",
+            "summary": m.get("summary") or "",
+            "downloads": int(m.get("downloadCount") or 0),
+            "author": (authors[0].get("name") if authors else "") or "",
+            "url": m.get("websiteUrl") or (
+                "https://www.curseforge.com/minecraft/mc-mods/%s" % m.get("slug")),
+        })
+    return out

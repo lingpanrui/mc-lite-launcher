@@ -387,6 +387,143 @@ def import_instance(cfg, src_path, new_name=None, switch_to=True):
     return inst, missing_version
 
 
+# ---------------------------------------------------------------- 完整实例 ZIP 导出 / 导入
+ZIP_EXPORT_FORMAT = "mclite-instance-zip"
+ZIP_EXPORT_VERSION = 1
+# 只打包用户数据；versions/assets/libraries 可重新下载，不进包
+ZIP_INCLUDE_DIRS = ("mods", "config", "resourcepacks", "shaderpacks", "datapacks",
+                    "saves", "scripts", "kubejs", "defaultconfigs", "server-resource-packs")
+ZIP_INCLUDE_FILES = ("options.txt", "servers.dat", "optionsshaders.txt", "usercache.json")
+
+
+def _safe_zip_member(name):
+    """规范化 zip 内路径，去掉盘符/绝对路径/.. ，返回正斜杠相对路径。"""
+    name = str(name).replace("\\", "/").lstrip("/")
+    parts = [p for p in name.split("/") if p not in ("", ".", "..")]
+    return "/".join(parts)
+
+
+def export_instance_zip(cfg, iid, dest_zip, include_saves=True, progress=None):
+    """把实例的用户数据（mods/config/资源包/存档/选项）打成单个 ZIP。
+
+    不含 versions/assets/libraries（可重新下载）。返回 (zip_path, 文件数, 字节数)。
+    """
+    inst = get_instance(cfg, iid)
+    if inst is None:
+        raise KeyError("实例不存在：%s" % iid)
+    game_dir = os.path.abspath(inst.get("game_dir") or "")
+    if not os.path.isdir(game_dir):
+        raise FileNotFoundError("实例游戏目录不存在：%s" % game_dir)
+    dest_zip = os.path.abspath(dest_zip)
+    os.makedirs(os.path.dirname(dest_zip) or ".", exist_ok=True)
+    meta = {
+        "format": ZIP_EXPORT_FORMAT,
+        "format_version": ZIP_EXPORT_VERSION,
+        "exported_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "launcher": "MCLite",
+        "launcher_version": LAUNCHER_VERSION,
+        "include_saves": bool(include_saves),
+        "instance": {k: inst.get(k) for k in INSTANCE_FIELDS},
+    }
+    n = 0
+    total = 0
+    with zipfile.ZipFile(dest_zip, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        zf.writestr("mclite-instance.json",
+                    json.dumps(meta, ensure_ascii=False, indent=2))
+        for d in ZIP_INCLUDE_DIRS:
+            if d == "saves" and not include_saves:
+                continue
+            root = os.path.join(game_dir, d)
+            if not os.path.isdir(root):
+                continue
+            for r, _ds, files in os.walk(root):
+                rel_parts = os.path.relpath(r, root).split(os.sep)
+                if "backups" in rel_parts:  # 不把历史备份 zip 套进去
+                    continue
+                for fn in files:
+                    full = os.path.join(r, fn)
+                    arc = os.path.relpath(full, game_dir).replace(os.sep, "/")
+                    try:
+                        zf.write(full, arc)
+                    except OSError:
+                        continue
+                    n += 1
+                    try:
+                        total += os.path.getsize(full)
+                    except OSError:
+                        pass
+                    if progress and n % 50 == 0:
+                        progress(n, total)
+        for fn in ZIP_INCLUDE_FILES:
+            full = os.path.join(game_dir, fn)
+            if os.path.isfile(full):
+                zf.write(full, fn)
+                n += 1
+                try:
+                    total += os.path.getsize(full)
+                except OSError:
+                    pass
+    return dest_zip, n, total
+
+
+def import_instance_zip(cfg, src_zip, new_name=None, switch_to=True, progress=None):
+    """从完整实例 ZIP 还原：新建实例目录并解压用户数据，恢复元数据。
+
+    返回 (inst, missing_version, 文件数)。带 zip-slip 防护。
+    """
+    src_zip = os.path.abspath(src_zip)
+    if not os.path.isfile(src_zip):
+        raise FileNotFoundError("压缩包不存在：%s" % src_zip)
+    with zipfile.ZipFile(src_zip, "r") as zf:
+        try:
+            meta = json.loads(zf.read("mclite-instance.json").decode("utf-8"))
+        except KeyError:
+            raise ValueError("不是有效的 MC Lite 完整实例 ZIP（缺少 mclite-instance.json）")
+        except UnicodeDecodeError:
+            raise ValueError("实例 ZIP 元数据损坏")
+        if meta.get("format") != ZIP_EXPORT_FORMAT:
+            raise ValueError("实例 ZIP 格式不匹配")
+        data = meta.get("instance") or {}
+        name = str(new_name or data.get("name") or "导入的实例").strip()
+        inst = create(
+            cfg, name, game_dir=None, icon=data.get("icon") or "◈",
+            java_path=data.get("java_path") or "", memory_mb=data.get("memory_mb") or 4096,
+            width=data.get("width") or 854, height=data.get("height") or 480,
+            jvm_args=data.get("jvm_args") or "", loader_hint=data.get("loader_hint") or "",
+            switch=switch_to,
+        )
+        game_dir = os.path.abspath(inst["game_dir"])
+        os.makedirs(game_dir, exist_ok=True)
+        base = game_dir.rstrip(os.sep) + os.sep
+        n = 0
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            arc = _safe_zip_member(info.filename)
+            if not arc or arc == "mclite-instance.json":
+                continue
+            target = os.path.abspath(os.path.join(game_dir, *arc.split("/")))
+            if not target.startswith(base):  # zip-slip 防护
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with zf.open(info) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            n += 1
+            if progress and n % 50 == 0:
+                progress(n)
+        for k in INSTANCE_FIELDS:
+            if k in ("id", "game_dir", "name"):
+                continue
+            if k in data:
+                inst[k] = data[k]
+        _save(cfg)
+    missing_version = None
+    lv = str(data.get("last_version") or "")
+    if lv and not os.path.isfile(os.path.join(game_dir, "versions", lv, lv + ".json")):
+        missing_version = lv
+    return inst, missing_version, n
+
+
 # ---------------------------------------------------------------- 备份 / 恢复
 def backups_dir(game_dir):
     return os.path.join(game_dir, "backups")

@@ -10,6 +10,7 @@
 import datetime
 import os
 import re
+import sys
 import threading
 import webbrowser
 import tkinter as tk
@@ -19,7 +20,7 @@ from . import i18n, imgcache, modrinth, poll, util
 from . import doctor, instances, accounts, forge, quilt, contenthub, localcontent
 from . import downloader, sharedpool, prewarm, protocol, conflictcheck, migration
 from . import online, updater
-from . import chrome, theme, playtime, modupdates
+from . import chrome, theme, playtime, modupdates, newbie
 from . import __version__
 from .i18n import t
 
@@ -356,8 +357,10 @@ class App(tk.Tk):
         self.geometry("1240x820")
         self.minsize(1080, 700)
         self.configure(bg=BG)
-        # 无边框窗口：系统标题栏交给自绘的玻璃顶栏（PCL2 式顶部栏）
-        self.overrideredirect(True)
+        # 无边框窗口：系统标题栏交给自绘的玻璃顶栏（PCL2 式顶部栏）；
+        # macOS / Linux 保留系统原生标题栏，避免自绘按钮与平台窗口管理冲突。
+        if sys.platform.startswith("win"):
+            self.overrideredirect(True)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.cfg = util.load_config()
@@ -371,6 +374,7 @@ class App(tk.Tk):
 
         self.page = "home"
         self.inst_selected = None
+        self.inst_group_filter = ""
         self.content_type = "mod"
         self.content_query = ""
         self.content_loader = ""
@@ -402,7 +406,8 @@ class App(tk.Tk):
             pass
         self.show_page("home")
         # 批次4：主窗口全局注册 Windows 原生拖放（WM_DROPFILES），进入内容页后即可用
-        self.after(200, self._install_drag_drop)
+        if sys.platform.startswith("win"):
+            self.after(200, self._install_drag_drop)
         # 批次5：启动后异步预热当前实例最后版本的体检缓存
         self.after(500, self._start_prewarm)
         # 批次8：启动后静默检查更新（不阻塞 UI、失败不打扰）
@@ -417,16 +422,20 @@ class App(tk.Tk):
         # 1px 描边把无边框窗口和桌面区分开
         self.shell = tk.Frame(self, bg=BG, highlightthickness=1, highlightbackground=LINE)
         self.shell.pack(fill="both", expand=True)
-        # 顶部液态玻璃栏：品牌 + 当前页面 + macOS 三色窗口按钮
-        self.chrome_bar = chrome.GlassTitleBar(
-            self,
-            {"BG": BG, "TXT": TXT, "SUB": SUB, "ACC": ACC, "LINE": LINE},
-            F,
-            badge=t("common.v2badge"),
-            on_close=self._on_close,
-            parent=self.shell,
-        )
-        chrome.enable_app_window(self)
+        if sys.platform.startswith("win"):
+            # 顶部液态玻璃栏：品牌 + 当前页面 + Win11 风格窗口按钮
+            self.chrome_bar = chrome.GlassTitleBar(
+                self,
+                {"BG": BG, "TXT": TXT, "SUB": SUB, "ACC": ACC, "LINE": LINE},
+                F,
+                badge=t("common.v2badge"),
+                on_close=self._on_close,
+                parent=self.shell,
+            )
+            chrome.enable_app_window(self)
+        else:
+            # macOS / Linux：使用系统原生标题栏（最小化/最大化/关闭由窗口管理器提供）
+            self.chrome_bar = None
 
         self.body = tk.Frame(self.shell, bg=BG)
         self.body.pack(fill="both", expand=True)
@@ -1267,6 +1276,8 @@ class App(tk.Tk):
             padx=14, pady=6, size=9).pack(side="right")
         Btn(self.head_right, t("inst.migrate"), self._inst_migrate_dialog, kind="ghost",
             padx=14, pady=6, size=9).pack(side="right", padx=(0, 8))
+        Btn(self.head_right, t("inst.newbie"), self._newbie_pack_dialog, kind="ghost",
+            padx=14, pady=6, size=9).pack(side="right", padx=(0, 8))
         Btn(self.head_right, t("inst.new"), self._inst_new_dialog, kind="primary",
             padx=14, pady=6, size=9).pack(side="right", padx=(0, 8))
 
@@ -1285,6 +1296,10 @@ class App(tk.Tk):
         self._render_inst_selector()
         self._render_inst_detail()
 
+    def _on_inst_group_filter(self, v):
+        self.inst_group_filter = v or ""
+        self._render_inst_selector()
+
     def _render_inst_selector(self):
         host = getattr(self, "inst_selector_host", None)
         if host is None:
@@ -1292,6 +1307,9 @@ class App(tk.Tk):
         for w in host.winfo_children():
             w.destroy()
         insts = instances.list_instances(self.cfg)
+        gf = getattr(self, "inst_group_filter", "") or ""
+        if gf:
+            insts = [i for i in insts if (i.get("group") or "").strip() == gf]
         cur = self.current_inst()
         if not self.inst_selected or not instances.get_instance(self.cfg, self.inst_selected):
             self.inst_selected = cur["id"]
@@ -1301,6 +1319,14 @@ class App(tk.Tk):
         inner.pack(fill="x", padx=14, pady=10)
         tk.Label(inner, text=t("inst.current.label"), bg=CARD, fg=DIM, font=F(8, True),
                  anchor="w").pack(side="left", padx=(0, 12))
+        all_groups = sorted({(i.get("group") or "").strip()
+                              for i in instances.list_instances(self.cfg)
+                              if (i.get("group") or "").strip()})
+        if all_groups:
+            Select(inner, [""] + all_groups, value=gf, width=10,
+                   on_change=self._on_inst_group_filter,
+                   labels=lambda v: t("inst.group_all") if v == "" else v).pack(
+                side="right", padx=(8, 0))
         if not insts:
             tk.Label(inner, text=t("inst.empty"), bg=CARD, fg=SUB, font=F(9),
                      anchor="w").pack(side="left")
@@ -1479,6 +1505,10 @@ class App(tk.Tk):
             padx=14, pady=6, size=9).pack(side="left", padx=(0, 8))
         Btn(ar, t("inst.export"), lambda: self._inst_export(inst), kind="ghost",
             padx=14, pady=6, size=9).pack(side="left", padx=(0, 8))
+        Btn(ar, t("inst.export.zip"), lambda: self._inst_export_zip(inst), kind="ghost",
+            padx=14, pady=6, size=9).pack(side="left", padx=(0, 8))
+        Btn(ar, t("mp.update.title"), lambda: self._inst_update_modpack(inst), kind="ghost",
+            padx=14, pady=6, size=9).pack(side="left", padx=(0, 8))
         Btn(ar, t("inst.delete"), lambda: self._inst_delete(inst), kind="danger",
             padx=14, pady=6, size=9).pack(side="left")
         tk.Label(box, text=t("inst.dup.note"), bg=CARD, fg=DIM, font=F(8), anchor="w",
@@ -1650,15 +1680,82 @@ class App(tk.Tk):
             return
         messagebox.showinfo(t("common.v2badge"), t("inst.export.done") % p)
 
-    def _inst_import(self):
-        p = filedialog.askopenfilename(title=t("inst.import.pick"),
-                                       filetypes=[("JSON", "*.json"), ("所有文件", "*.*")])
+    def _inst_export_zip(self, inst):
+        default_name = (inst.get("name") or "instance") + "-full.zip"
+        p = filedialog.asksaveasfilename(title=t("inst.export.zip.pick"), defaultextension=".zip",
+                                         initialfile=default_name,
+                                         filetypes=[("ZIP", "*.zip")])
         if not p:
             return
+        include_saves = messagebox.askyesno(t("inst.export.zip"), t("inst.export.zip.saves"))
         try:
-            inst, missing = instances.import_instance(self.cfg, p)
+            _zp, n, total = instances.export_instance_zip(
+                self.cfg, inst["id"], p, include_saves=include_saves)
         except Exception as e:
-            messagebox.showerror(t("common.v2badge"), t("inst.import.bad") + "\n" + str(e))
+            messagebox.showerror(t("common.v2badge"), str(e))
+            return
+        messagebox.showinfo(t("common.v2badge"),
+                            t("inst.export.zip.done") % (p, n, total / 1048576.0))
+
+    def _inst_update_modpack(self, inst):
+        p = filedialog.askopenfilename(
+            title=t("mp.update.pick"),
+            filetypes=[("整合包", "*.mrpack"), ("所有文件", "*.*")])
+        if not p:
+            return
+        if not messagebox.askyesno(t("mp.update.title"),
+                                   t("mp.update.confirm") % self.inst_display_name(inst)):
+            return
+        win = tk.Toplevel(self)
+        win.title(t("mp.update.title"))
+        win.configure(bg=BG)
+        win.geometry("440x150")
+        win.transient(self)
+        win.resizable(False, False)
+        lbl = tk.Label(win, text="…", bg=BG, fg=TXT, font=F(9),
+                       wraplength=390, justify="left")
+        lbl.pack(padx=22, pady=24)
+
+        def done(res):
+            win.destroy()
+            messagebox.showinfo(
+                t("mp.update.title"),
+                t("mp.update.done") % (res["updated"], res["unchanged"],
+                                       len(res["failed_files"]), res["overrides_kept"],
+                                       os.path.basename(res["backup"])))
+
+        def fail(err):
+            win.destroy()
+            messagebox.showerror(t("mp.update.title"), t("mp.update.fail") % err)
+
+        def work():
+            try:
+                res = contenthub.update_mrpack(
+                    p, inst["game_dir"],
+                    status=lambda s: self.after(0, lambda: lbl.config(text=s)))
+                self.after(0, lambda: done(res))
+            except Exception as e:
+                self.after(0, lambda: fail(str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _inst_import(self):
+        p = filedialog.askopenfilename(title=t("inst.import.pick"),
+                                       filetypes=[("实例文件", "*.json *.zip"),
+                                                  ("JSON", "*.json"), ("ZIP", "*.zip"),
+                                                  ("所有文件", "*.*")])
+        if not p:
+            return
+        is_zip = p.lower().endswith(".zip")
+        try:
+            if is_zip:
+                inst, missing, n = instances.import_instance_zip(self.cfg, p)
+            else:
+                inst, missing = instances.import_instance(self.cfg, p)
+                n = 0
+        except Exception as e:
+            msg = t("inst.import.zip.bad") if is_zip else t("inst.import.bad")
+            messagebox.showerror(t("common.v2badge"), msg + "\n" + str(e))
             return
         self.inst_selected = inst["id"]
         self.game_dir = inst["game_dir"]
@@ -1670,7 +1767,66 @@ class App(tk.Tk):
                 self.open_install()
         else:
             self.show_page("instances")
-            messagebox.showinfo(t("common.v2badge"), t("inst.import.done") % self.inst_display_name(inst))
+            if is_zip:
+                messagebox.showinfo(t("common.v2badge"),
+                                    t("inst.import.zip.done") % (self.inst_display_name(inst), n))
+            else:
+                messagebox.showinfo(t("common.v2badge"), t("inst.import.done") % self.inst_display_name(inst))
+
+    def _newbie_pack_dialog(self):
+        win = tk.Toplevel(self)
+        win.title(t("newbie.title"))
+        win.configure(bg=BG)
+        win.geometry("540x360")
+        win.transient(self)
+        win.resizable(False, False)
+        tk.Label(win, text=t("newbie.desc"), bg=BG, fg=SUB, font=F(9),
+                 wraplength=490, justify="left").pack(anchor="w", padx=22, pady=(18, 12))
+        row = tk.Frame(win, bg=BG)
+        row.pack(fill="x", padx=22)
+        tk.Label(row, text=t("newbie.version"), bg=BG, fg=TXT, font=F(10)).pack(side="left", padx=(0, 10))
+        versions = [v for v in GAME_VERSIONS if v]
+        default_v = versions[0] if versions else "1.21.1"
+        ver_sel = Select(row, versions, value=default_v, width=14)
+        ver_sel.pack(side="left")
+        status_var = tk.StringVar(value=t("newbie.ready"))
+        tk.Label(win, textvariable=status_var, bg=BG, fg=ACC, font=F(9),
+                 anchor="w", wraplength=490, justify="left").pack(anchor="w", padx=22, pady=(18, 6))
+
+        def done(res):
+            win.destroy()
+            self.inst_selected = res["inst"]["id"]
+            self.game_dir = res["game_dir"]
+            self.show_page("instances")
+            msg = t("newbie.done") % (len(res["ok"]), len(res["fail"]))
+            if res["fail"]:
+                msg += "\n" + "\n".join("%s: %s" % (s, e) for s, e in res["fail"][:5])
+            messagebox.showinfo(t("newbie.title"), msg)
+
+        def fail(err):
+            btn.config(state="normal")
+            status_var.set(t("newbie.fail") % err)
+
+        def start():
+            mc = (ver_sel.value or "").strip()
+            if not mc:
+                return
+            btn.config(state="disabled")
+            status_var.set("…")
+
+            def work():
+                try:
+                    res = newbie.build_newbie_pack(
+                        self.cfg, mc,
+                        status=lambda s: self.after(0, lambda: status_var.set(s)))
+                    self.after(0, lambda: done(res))
+                except Exception as e:
+                    self.after(0, lambda: fail(str(e)))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        btn = Btn(win, t("newbie.start"), start, kind="primary", padx=20, pady=8, size=10)
+        btn.pack(pady=(14, 18))
 
     # ------------------------------------------------------------ 批次6：跨启动器迁移
     def _inst_migrate_dialog(self):
@@ -3169,8 +3325,80 @@ class App(tk.Tk):
             kind="primary", padx=18, pady=8, size=10).pack(side="left")
         Btn(row, t("content.cf.goto_local"), lambda: self._switch_type("local"),
             kind="outline", padx=16, pady=8, size=10).pack(side="left", padx=(10, 0))
+
+        krow = tk.Frame(inner, bg=CARD)
+        krow.pack(fill="x", pady=(14, 0))
+        tk.Label(krow, text=t("content.cf.key"), bg=CARD, fg=SUB, font=F(9)).pack(side="left", padx=(0, 8))
+        self.cf_key_var = tk.StringVar(value=self.cfg.get("cf_api_key") or "")
+        tk.Entry(krow, textvariable=self.cf_key_var, bg=CARD2, fg=TXT, insertbackground=TXT,
+                 relief="flat", bd=0, show="*", font=F(10), width=34).pack(side="left", ipady=4)
+        Btn(krow, t("content.cf.key.save"), self._save_cf_key, kind="ghost",
+            padx=12, pady=5, size=9).pack(side="left", padx=(8, 0))
+
+        srow = tk.Frame(inner, bg=CARD)
+        srow.pack(fill="x", pady=(12, 0))
+        self.cf_query_var = tk.StringVar()
+        tk.Entry(srow, textvariable=self.cf_query_var, bg=CARD2, fg=TXT, insertbackground=TXT,
+                 relief="flat", bd=0, font=F(10)).pack(side="left", fill="x", expand=True, ipady=5)
+        Btn(srow, t("content.cf.search"), self._cf_search, kind="primary",
+            padx=16, pady=5, size=9).pack(side="left", padx=(8, 0))
+
+        self.cf_result_lb = tk.Listbox(
+            inner, bg=CARD2, fg=TXT, selectbackground=ACC2, selectforeground=ON_ACC,
+            relief="flat", bd=0, font=F(9), height=9, highlightthickness=0, activestyle="none")
+        self.cf_result_lb.pack(fill="x", pady=(10, 0))
+        self.cf_result_lb.bind("<Double-Button-1>", self._cf_open_selected)
+        self.cf_results = []
+
         tk.Label(inner, text=t("content.cf.guide"), bg=CARD, fg=DIM, font=F(8),
                  anchor="w", justify="left", wraplength=920).pack(anchor="w", pady=(12, 0))
+
+    def _save_cf_key(self):
+        self.cfg["cf_api_key"] = self.cf_key_var.get().strip()
+        util.save_config(self.cfg)
+        messagebox.showinfo(t("content.cf.key.save"), t("content.cf.key.saved"))
+
+    def _cf_search(self):
+        q = self.cf_query_var.get().strip()
+        key = (self.cfg.get("cf_api_key") or "").strip()
+        if not q:
+            return
+        if not key:
+            messagebox.showwarning(t("content.cf.title"), t("content.cf.no_key"))
+            return
+        self.cf_result_lb.delete(0, "end")
+        self.cf_result_lb.insert("end", t("content.cf.searching"))
+
+        def work():
+            try:
+                res = contenthub.cf_search(q, key)
+                self.after(0, lambda: self._cf_search_done(res))
+            except Exception as e:
+                self.after(0, lambda: self._cf_search_fail(str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _cf_search_done(self, res):
+        self.cf_results = res
+        self.cf_result_lb.delete(0, "end")
+        if not res:
+            self.cf_result_lb.insert("end", t("content.cf.empty"))
+            return
+        for m in res:
+            self.cf_result_lb.insert(
+                "end", "%s  ·  %s  ·  %s 下载" % (m["name"], m.get("author") or "", format(m["downloads"], ",")))
+
+    def _cf_search_fail(self, err):
+        self.cf_result_lb.delete(0, "end")
+        self.cf_result_lb.insert("end", t("content.cf.fail") % err)
+
+    def _cf_open_selected(self, _e=None):
+        sel = self.cf_result_lb.curselection()
+        if not sel:
+            return
+        idx = sel[0]
+        if idx < len(self.cf_results):
+            self._open_external(self.cf_results[idx]["url"])
 
     # ------------------------------------------------------------ 批次4 本地内容管理
     LOCAL_TABS = [
@@ -5072,6 +5300,10 @@ class App(tk.Tk):
             txt = t("perf.speed.none")
         tk.Label(box, text=t("perf.speed.label") + " " + txt, bg=CARD, fg=DIM, font=F(8),
                  anchor="w", wraplength=680, justify="left").pack(anchor="w", pady=(6, 0))
+        trow = tk.Frame(box, bg=CARD)
+        trow.pack(fill="x", pady=(8, 0))
+        Btn(trow, t("perf.speed.test"), self._speed_test, kind="ghost",
+            padx=14, pady=5, size=9).pack(side="left")
 
         # 批次5：共享内容池
         box = section(t("perf.pool"))
@@ -5462,6 +5694,42 @@ class App(tk.Tk):
         self.cfg["download_source"] = src
         util.save_config(self.cfg)
         self.rebuild()
+
+    def _speed_test(self):
+        if getattr(self, "_speed_busy", False):
+            return
+        self._speed_busy = True
+
+        def work():
+            try:
+                res = downloader.probe_sources(
+                    "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+                    bmcl_url="https://bmclapi2.bangbang93.com/version/1.20.1/json")
+                self.after(0, lambda: self._speed_test_done(res))
+            except Exception as e:
+                self.after(0, lambda: self._speed_test_fail(str(e)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _speed_test_done(self, res):
+        self._speed_busy = False
+        if not res:
+            messagebox.showwarning(t("perf.speed.test"), t("perf.speed.test.fail") % "no result")
+            return
+        lines = []
+        for r in res:
+            if r["ok"]:
+                lines.append("%s  %.2f MB/s" % (r["host"], r["mbps"]))
+            else:
+                lines.append("%s  失败（%s）" % (r["host"], r.get("error", "")))
+        best = res[0]
+        messagebox.showinfo(t("perf.speed.test"),
+                            t("perf.speed.test.done") % ("\n".join(lines), best["host"], best["mbps"]))
+        self.rebuild()
+
+    def _speed_test_fail(self, err):
+        self._speed_busy = False
+        messagebox.showerror(t("perf.speed.test"), t("perf.speed.test.fail") % err)
 
     def _toggle_protocol(self):
         reg, _cmd = protocol.is_registered()

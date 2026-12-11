@@ -38,3 +38,57 @@ jobs:
         with:
           files: dist/MCLite.exe
           generate_release_notes: true
+
+  unix-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: MCLite-linux-x64
+            build_args: "--onefile --name MCLite"
+          - os: macos-latest
+            artifact: MCLite-macos-arm64
+            build_args: "--onefile --windowed --name MCLite"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 语法检查
+        run: python -m compileall -q mclite main.py
+
+      - name: 安装 PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: 打包（${{ matrix.os }}）
+        run: pyinstaller --noconfirm --clean ${{ matrix.build_args }} main.py
+
+      - name: 重命名产物
+        shell: bash
+        run: |
+          if [ -e "dist/MCLite.app" ]; then
+            mv dist/MCLite.app "dist/${{ matrix.artifact }}"
+          elif [ -e "dist/MCLite" ]; then
+            mv dist/MCLite "dist/${{ matrix.artifact }}"
+          else
+            echo "未找到构建产物，dist 内容："
+            ls -la dist
+            exit 1
+          fi
+
+      - name: Linux 导入冒烟（xvfb 无头）
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb
+          xvfb-run -a python -c "import mclite.ui_v2, mclite.contenthub, mclite.newbie, mclite.instances; print('import ok')"
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}
+          if-no-files-found: error

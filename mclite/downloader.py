@@ -361,3 +361,48 @@ def benchmark(url, dest, threads=1, expected_sha1=None, timeout=60):
     size = os.path.getsize(dest)
     return {"threads": threads, "seconds": round(secs, 3), "bytes": size,
             "mbps": round(size / 1024 / 1024 / max(secs, 1e-6), 2)}
+
+
+def _probe_one(url, bytes_limit, timeout):
+    """只拉前 bytes_limit 字节测吞吐，返回 (mbps, bytes, seconds)。"""
+    t0 = time.time()
+    got = 0
+    req = urllib.request.Request(
+        url, headers={"User-Agent": util.USER_AGENT, "Range": "bytes=0-%d" % (bytes_limit - 1)})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        while got < bytes_limit:
+            buf = resp.read(64 * 1024)
+            if not buf:
+                break
+            got += len(buf)
+    secs = max(time.time() - t0, 1e-6)
+    return got / 1024 / 1024 / secs, got, secs
+
+
+def probe_sources(url, bmcl_url=None, bytes_limit=2 * 1024 * 1024, timeout=12):
+    """并发轻量探测候选源（默认各拉 2MB），返回按速度降序的结果列表。
+
+    成功的源会写入 EWMA 历史样本，auto 模式下次选源直接受益。
+    每项：{host, url, mbps, ok, error?}
+    """
+    cands = candidate_urls(url, source="auto", bmcl_url=bmcl_url)
+    results = []
+    if not cands:
+        return results
+    with ThreadPoolExecutor(max_workers=len(cands)) as ex:
+        futs = {ex.submit(_probe_one, u, bytes_limit, timeout): u for u in cands}
+        for fut in futs:
+            u = futs[fut]
+            host = _host(u)
+            try:
+                mbps, got, secs = fut.result()
+                try:
+                    _record_speed(u, got, secs)
+                except Exception:
+                    pass
+                results.append({"host": host, "url": u, "mbps": round(mbps, 2), "ok": True})
+            except Exception as e:
+                results.append({"host": host, "url": u, "mbps": 0.0, "ok": False,
+                                "error": str(e)[:160]})
+    results.sort(key=lambda r: (r["ok"], r["mbps"]), reverse=True)
+    return results
