@@ -4336,6 +4336,15 @@ class App(tk.Tk):
         self.online_join_online = tk.BooleanVar(value=False)
         self.online_local_info = tk.StringVar(value="")
         self.online_card_result = tk.StringVar(value="")
+        # EasyTier 一键邀请码联机
+        self.online_et_proc = None
+        self.online_et_mode = ""
+        self.online_et_info = None
+        self.online_et_port = tk.StringVar(value="25565")
+        self.online_et_invite = tk.StringVar(value="")
+        self.online_et_join_code = tk.StringVar(value="")
+        self.online_et_status = tk.StringVar(value="—")
+        self.online_et_host_ip = tk.StringVar(value="")
 
         # 1) 开房间：集成服务端 + 客户端局域网检测
         s1 = self._online_section(host, t("oj.s1_title"), t("oj.s1_desc"))
@@ -4387,6 +4396,48 @@ class App(tk.Tk):
         tk.Label(wr, textvariable=self.online_wifi_var, bg=CARD2, fg=ACC, font=F(9), anchor="w",
                  justify="left", wraplength=760).pack(side="left", fill="x", expand=True)
         Btn(wr, t("oj.common_refresh"), self._online_refresh_wifi, kind="ghost", padx=12, pady=5, size=9).pack(side="left", padx=(8, 0))
+        # ★ EasyTier 一键邀请码联机（推荐）
+        et = tk.Frame(s2, bg=CARD2, highlightbackground=ACC, highlightthickness=1)
+        et.pack(fill="x", pady=(0, 10))
+        eti = tk.Frame(et, bg=CARD2)
+        eti.pack(fill="x", padx=14, pady=12)
+        tk.Label(eti, text="★ " + t("oj.et_title"), bg=CARD2, fg=ACC, font=F(11, True), anchor="w").pack(anchor="w")
+        tk.Label(eti, text=t("oj.et_desc"), bg=CARD2, fg=SUB, font=F(9), anchor="w",
+                 justify="left", wraplength=880).pack(anchor="w", pady=(4, 8))
+        hr = tk.Frame(eti, bg=CARD2)
+        hr.pack(fill="x", pady=(0, 6))
+        tk.Label(hr, text=t("oj.srv_port"), bg=CARD2, fg=SUB, font=F(9)).pack(side="left", padx=(0, 6))
+        self._online_entry(hr, self.online_et_port, 8).pack(side="left", ipady=4, padx=(0, 10))
+        self.online_et_host_btn = Btn(hr, t("oj.et_host"), self._online_et_host,
+                                      kind="primary", padx=16, pady=5, size=9)
+        self.online_et_host_btn.pack(side="left")
+        self.online_et_stop_btn = Btn(hr, t("oj.et_stop"), self._online_et_stop,
+                                      kind="danger", padx=14, pady=5, size=9)
+        self.online_et_stop_btn.pack(side="left", padx=(8, 0))
+        self.online_et_admin_btn = Btn(hr, t("oj.et_admin"), self._online_et_admin_restart,
+                                       kind="ghost", padx=12, pady=5, size=9)
+        self.online_et_admin_btn.pack(side="left", padx=(8, 0))
+        ir = tk.Frame(eti, bg=CARD2)
+        ir.pack(fill="x", pady=(2, 6))
+        tk.Label(ir, text=t("oj.et_invite"), bg=CARD2, fg=SUB, font=F(9)).pack(side="left", padx=(0, 6))
+        tk.Entry(ir, textvariable=self.online_et_invite, bg=CARD, fg=TXT, insertbackground=TXT,
+                 relief="flat", bd=0, font=F(9)).pack(side="left", fill="x", expand=True, ipady=4)
+        Btn(ir, t("oj.et_copy"), self._online_et_copy_invite, kind="ghost",
+            padx=12, pady=5, size=9).pack(side="left", padx=(8, 0))
+        jr = tk.Frame(eti, bg=CARD2)
+        jr.pack(fill="x", pady=(2, 6))
+        tk.Label(jr, text=t("oj.et_join_code"), bg=CARD2, fg=SUB, font=F(9)).pack(side="left", padx=(0, 6))
+        tk.Entry(jr, textvariable=self.online_et_join_code, bg=CARD, fg=TXT, insertbackground=TXT,
+                 relief="flat", bd=0, font=F(9)).pack(side="left", fill="x", expand=True, ipady=4)
+        Btn(jr, t("oj.et_join"), self._online_et_join, kind="primary",
+            padx=16, pady=5, size=9).pack(side="left", padx=(8, 0))
+        Btn(jr, t("oj.et_write"), self._online_et_write_server, kind="ghost",
+            padx=12, pady=5, size=9).pack(side="left", padx=(8, 0))
+        tk.Label(eti, textvariable=self.online_et_status, bg=CARD2, fg=ACC, font=F(9, True),
+                 anchor="w", justify="left", wraplength=880).pack(anchor="w", pady=(4, 2))
+        self.online_et_log = tk.Text(eti, height=4, bg=CARD, fg=DIM, relief="flat", bd=0,
+                                    font=F(8), wrap="word")
+        self.online_et_log.pack(fill="x")
         # 异地虚拟局域网
         vl = tk.Frame(s2, bg=CARD2, highlightbackground=LINE, highlightthickness=1)
         vl.pack(fill="x", pady=(0, 10))
@@ -4708,6 +4759,133 @@ class App(tk.Tk):
                                        self.set_status(err)))
 
         threading.Thread(target=work, daemon=True).start()
+
+    # ---------------- EasyTier 一键邀请码联机 ----------------
+    def _online_et_log(self, msg):
+        w = getattr(self, "online_et_log", None)
+        if w is None:
+            return
+        try:
+            w.configure(state="normal")
+            w.insert("end", str(msg) + "\n")
+            w.see("end")
+            w.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _online_et_set_status(self, msg):
+        self.online_et_status.set(msg)
+
+    def _online_et_host(self):
+        from . import easytier
+        if self.online_et_proc is not None:
+            messagebox.showinfo(t("oj.et_title"), t("oj.et_running"), parent=self)
+            return
+        try:
+            port = int(self.online_et_port.get())
+        except Exception:
+            port = 25565
+        self.online_et_mode = "host"
+        self.online_et_invite.set("")
+        self.online_et_status.set(t("oj.et_starting"))
+        self._online_et_log("=== host room, game port %d ===" % port)
+
+        def on_line(s):
+            self.after(0, lambda: self._online_et_log(s))
+            if easytier.detect_permission_error(s):
+                self.after(0, lambda: self._online_et_set_status(t("oj.et_perm")))
+
+        def on_ready(info):
+            self.online_et_info = info
+            self.online_et_proc = info["proc"]
+            self.online_et_host_ip.set(info["host_ip"])
+            self.online_et_invite.set(info["invite"])
+            self.after(0, lambda: self._online_et_set_status(
+                t("oj.et_host_ready") % (info["host_ip"], info["port"])))
+            self.after(0, lambda: self._online_et_log("invite: " + info["invite"]))
+
+        def on_error(err):
+            self.online_et_proc = None
+            self.after(0, lambda: self._online_et_set_status(t("oj.et_error") % err))
+            self.after(0, lambda: messagebox.showerror(t("oj.et_title"), err, parent=self))
+
+        threading.Thread(target=lambda: easytier.start_host(
+            port, on_line=on_line, on_ready=on_ready, on_error=on_error), daemon=True).start()
+
+    def _online_et_join(self):
+        from . import easytier
+        if self.online_et_proc is not None:
+            messagebox.showinfo(t("oj.et_title"), t("oj.et_running"), parent=self)
+            return
+        code = self.online_et_join_code.get().strip()
+        if not code:
+            messagebox.showwarning(t("oj.et_title"), t("oj.et_need_code"), parent=self)
+            return
+        self.online_et_mode = "join"
+        self.online_et_status.set(t("oj.et_joining"))
+        self._online_et_log("=== join room ===")
+
+        def on_line(s):
+            self.after(0, lambda: self._online_et_log(s))
+            if easytier.detect_permission_error(s):
+                self.after(0, lambda: self._online_et_set_status(t("oj.et_perm")))
+
+        def on_ready(info):
+            self.online_et_info = info
+            self.online_et_proc = info["proc"]
+            self.online_et_host_ip.set(info["host_ip"])
+            self.after(0, lambda: self._online_et_set_status(
+                t("oj.et_join_ready") % (info["host_ip"], info["port"])))
+
+        def on_error(err):
+            self.online_et_proc = None
+            self.after(0, lambda: self._online_et_set_status(t("oj.et_error") % err))
+            self.after(0, lambda: messagebox.showerror(t("oj.et_title"), err, parent=self))
+
+        threading.Thread(target=lambda: easytier.start_join(
+            code, on_line=on_line, on_ready=on_ready, on_error=on_error), daemon=True).start()
+
+    def _online_et_stop(self):
+        from . import easytier
+        proc = self.online_et_proc
+        if proc is not None:
+            try:
+                easytier.stop_core(proc)
+            except Exception:
+                pass
+        self.online_et_proc = None
+        self.online_et_info = None
+        self.online_et_mode = ""
+        self.online_et_status.set(t("oj.et_stopped"))
+        self._online_et_log("=== stopped ===")
+
+    def _online_et_copy_invite(self):
+        code = self.online_et_invite.get().strip()
+        if code:
+            self._online_copy(code)
+            self.set_status(t("oj.et_copied"))
+
+    def _online_et_write_server(self):
+        info = self.online_et_info
+        if not info or not info.get("host_ip"):
+            messagebox.showwarning(t("oj.et_title"), t("oj.et_need_join"), parent=self)
+            return
+        try:
+            path = online.export_servers_dat(
+                self.game_dir, info["host_ip"], info.get("port") or 25565,
+                name="MC Lite 联机(%s)" % info["host_ip"])
+            self.set_status(t("oj.et_written") % path)
+            messagebox.showinfo(t("oj.et_title"), t("oj.et_written") % path, parent=self)
+        except Exception as e:
+            messagebox.showerror(t("oj.et_title"), str(e), parent=self)
+
+    def _online_et_admin_restart(self):
+        from . import easytier
+        if messagebox.askyesno(t("oj.et_title"), t("oj.et_admin_confirm"), parent=self):
+            if easytier.admin_restart():
+                self._on_close()
+            else:
+                messagebox.showerror(t("oj.et_title"), t("oj.et_admin_fail"), parent=self)
 
     # ---------------- 加入卡片 ----------------
     def _online_fill_local(self, silent=False):

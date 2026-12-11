@@ -50,6 +50,10 @@ jobs:
           - os: macos-latest
             artifact: MCLite-macos-arm64
             build_args: "--onefile --windowed --name MCLite"
+          - os: macos-13
+            artifact: MCLite-macos-x64
+            build_args: "--onefile --windowed --name MCLite"
+            arch: x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +67,7 @@ jobs:
       - name: 安装 PyInstaller
         run: python -m pip install --upgrade pip pyinstaller
 
-      - name: 打包（${{ matrix.os }}）
+      - name: 打包（${{ matrix.os }}${{ matrix.arch && format(' / {0}', matrix.arch) || '' }}）
         run: pyinstaller --noconfirm --clean ${{ matrix.build_args }} main.py
 
       - name: 重命名产物
