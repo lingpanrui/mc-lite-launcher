@@ -1,0 +1,20 @@
+[
+  {
+    "type": "release",
+    "versionCode": 1350,
+    "versionName": "1.3.5.0",
+    "date": "2026.12.02",
+    "description": [
+      {
+        "lang": "en",
+        "text": "(Translated from Chinese by AI)\n1. Added a new UI Scale option in launcher settings with six levels (75% / 100% / 125% / 150% / 175% / 200%); it overrides densityDpi to scale the launcher and in-game UI proportionally, applies immediately after switching, and leaves the display untouched at the default 100% (#2041)\n2. Optimized control layout loading and startup scanning: the new LayoutMetadataScanner scans layout files byte by byte and skips key data, so startup and list loading no longer get slower as layouts grow more complex (#2031)\n3. Optimized layout editing to save explicitly on demand, so loading or editing one layout no longer parses every other layout in the list and writes them all back to disk (#2031)\n4. Fixed opening launcher dialogs such as quick input or send key triggering the in-game pause: SDL focus now follows the activity's foreground state instead of window focus, so a dialog briefly stealing focus no longer forwards a focus loss (#2051)\n5. Fixed screenshots being stretched and cropped on the controller download page: each list item now uses an aspect-preserving layout, and Glide decoding is capped at 1280 with explicit downsampling (#2044)"
+      },
+      {
+        "lang": "zh_CN",
+        "text": "(若启动器内下载缓慢请使用网盘下载,64位的请下载arm64，不知道该下哪个的请下载all）\n1.新增：启动器设置新增「UI 缩放」，提供 75% / 100% / 125% / 150% / 175% / 200% 六档，按档位覆盖 densityDpi 等比缩放启动器与游戏内界面，切换后立即生效，默认 100% 保持系统原生显示 (#2041)\n2.优化：控制布局加载与启动扫描速度，新增 LayoutMetadataScanner 按字节扫描布局文件并跳过按键数据，启动与列表加载不再随布局复杂程度变慢 (#2031)\n3.优化：布局编辑改为显式按需保存，加载或编辑任意布局不再把列表内其余布局完整解析后写盘 (#2031)\n4.修复：打开快捷输入、发送键值等启动器弹窗会触发游戏暂停的问题，SDL 焦点改为跟随活动前后台状态，弹窗短暂抢焦点不再转发失焦 (#2051)\n5.修复：控件下载页截图被拉伸裁剪的问题，截图列表条目改用自适应宽高的布局，Glide 解码尺寸封顶 1280 并显式降采样 (#2044)"
+      }
+    ],
+    "netdiskUrl": "https://pan.quark.cn/s/86531154be33",
+    "url": "https://github.com/FCL-Team/FoldCraftLauncher/releases/download/1.3.5.0/FCL-release-1.3.5.0-all.apk"
+  }
+]
