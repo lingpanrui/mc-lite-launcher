@@ -4,15 +4,15 @@
   "channel": "stable",
   "platform": "desktop",
   "repo": "lingpanrui/mc-lite-launcher",
-  "version": "1.10.4",
-  "tag": "v1.10.4",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.10.4",
-  "published_at": "2026-11-29",
-  "notes": "内容库详情页可点开；版本列表可按任意游戏版本切换（Fabric API 覆盖 1.14 到 26.4，选 26.3 能拿到 12 个构建逐个下载）；投票选项为全部功能 17 项",
+  "version": "1.16.0",
+  "tag": "v1.16.0",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.16.0",
+  "published_at": "2026-12-11",
+  "notes": "标题栏改为 Windows 11 扁平风格（— □ ✕，关闭键悬停变红）；修复无边框窗口最小化后浮在任务栏上方的问题，现在严格最小化到任务栏；联机页新增服务器列表管理（直接读写 servers.dat）。",
   "download": {
     "name": "MCLite-v2.exe",
-    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.10.4/MCLite-v2.exe",
-    "size": 20534560,
-    "sha256": "063ebdabad585412af7015bb7de2efa4e8acc691251b707deeacea12f4df59ad"
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.16.0/MCLite-v2.exe",
+    "size": 20587377,
+    "sha256": "2f662ec148db6d914067b2f010a5e9d49aeb715658dfd9b5f84a3189af0455ed"
   }
 }

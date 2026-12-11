@@ -1,13 +1,16 @@
 {
   "ok": true,
   "platform": "android",
-  "version": "1.12.0",
-  "version_code": 10,
-  "tag": "android-1.12.0",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.12.0",
-  "published_at": "2026-12-04",
-  "notes": "换底座：Minecraft Java 版在 App 内直接启动，不再需要 PojavLauncher / FCL；品牌、图标、文案全部换成 MC Lite；关于页新增反馈邮箱 3878601790@qq.com；移除夸克网盘推广；更新检查改指向自己的版本表并三源回退",
-  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.12.0/MCLite-android-1.12.0.apk",
-  "size": 167451786,
-  "sha256": "c8f8fc8b945e4084cbcef1880ef76ffed7767fb58e21cb184bbb01fd9db01d49"
+  "version": "1.20.2",
+  "version_code": 13,
+  "tag": "android-1.20.2",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/android-1.20.2",
+  "published_at": "2026-12-11",
+  "notes": "主菜单新增「一键开启异地联机」：房主开房、好友凭邀请码加入（Terracotta P2P 虚拟局域网）；最低支持 Android 6.0（API 23），提供 armeabi-v7a 与 arm64-v8a 双架构包。",
+  "apk_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.20.2/MCLite-android-1.20.2-arm64.apk",
+  "size": 168193269,
+  "sha256": "629e97afbeebce78ef1a465d33fa33a623b7d4814405e7831aa3b7441acaad4a",
+  "apk_url_arm32": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/android-1.20.2/MCLite-android-1.20.2-arm32.apk",
+  "size_arm32": 146071522,
+  "sha256_arm32": "6f84d394c9d9f1959b3a6c503ecaefe94fe8ed7b0f884b804acab55f18e97e6c"
 }
