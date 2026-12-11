@@ -70,11 +70,23 @@ jobs:
       - name: 打包（${{ matrix.os }}${{ matrix.arch && format(' / {0}', matrix.arch) || '' }}）
         run: pyinstaller --noconfirm --clean ${{ matrix.build_args }} main.py
 
-      - name: 重命名产物
+      - name: 整理产物（mac 保留 .app、免费 ad-hoc 签名并打 zip）
         shell: bash
         run: |
+          set -e
           if [ -e "dist/MCLite.app" ]; then
-            mv dist/MCLite.app "dist/${{ matrix.artifact }}"
+            if [[ "${{ matrix.os }}" == macos-* ]]; then
+              APP="dist/${{ matrix.artifact }}.app"
+              mv dist/MCLite.app "$APP"
+              # 免费、无需 Apple 账号的临时签名：满足 Apple Silicon 强制签名要求；
+              # 注意：ad-hoc 不能公证，用户首次仍需右键→打开或 xattr -cr。
+              codesign --force --deep --sign - "$APP"
+              codesign --verify --deep --strict "$APP" && echo "ADHOC_SIGN_OK" || echo "VERIFY_WARN(ad-hoc 可忽略)"
+              ditto -c -k --keepParent "$APP" "dist/${{ matrix.artifact }}.zip"
+              echo "PACKED_ZIP=dist/${{ matrix.artifact }}.zip"
+            else
+              mv dist/MCLite.app "dist/${{ matrix.artifact }}"
+            fi
           elif [ -e "dist/MCLite" ]; then
             mv dist/MCLite "dist/${{ matrix.artifact }}"
           else
@@ -94,5 +106,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: dist/${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}*
           if-no-files-found: error
