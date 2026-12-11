@@ -4,15 +4,15 @@
   "channel": "stable",
   "platform": "desktop",
   "repo": "lingpanrui/mc-lite-launcher",
-  "version": "1.16.0",
-  "tag": "v1.16.0",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.16.0",
+  "version": "1.17.0",
+  "tag": "v1.17.0",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.17.0",
   "published_at": "2026-12-11",
-  "notes": "标题栏改为 Windows 11 扁平风格（— □ ✕，关闭键悬停变红）；修复无边框窗口最小化后浮在任务栏上方的问题，现在严格最小化到任务栏；联机页新增服务器列表管理（直接读写 servers.dat）。",
+  "notes": "实例支持完整 ZIP 导出/导入与分组筛选；下载源一键测速择优；新增新手一键优化包（Fabric 9 个优化模组）；整合包更新可保留现有配置（更新前自动备份）；CurseForge 支持可选 API Key 搜索；macOS/Linux 改用系统原生标题栏，CI 新增 Ubuntu/macOS 构建。",
   "download": {
     "name": "MCLite-v2.exe",
-    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.16.0/MCLite-v2.exe",
-    "size": 20587377,
-    "sha256": "2f662ec148db6d914067b2f010a5e9d49aeb715658dfd9b5f84a3189af0455ed"
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.17.0/MCLite-v2.exe",
+    "size": 20608760,
+    "sha256": "d0584aa265dd7b8a142746cb83ddaf16f17b41dce3d3ef71c352bd2a9ddcc885"
   }
 }
