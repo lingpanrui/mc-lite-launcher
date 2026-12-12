@@ -4,15 +4,15 @@
   "channel": "stable",
   "platform": "desktop",
   "repo": "lingpanrui/mc-lite-launcher",
-  "version": "1.18.0",
-  "tag": "v1.18.0",
-  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.18.0",
+  "version": "1.18.1",
+  "tag": "v1.18.1",
+  "html_url": "https://github.com/lingpanrui/mc-lite-launcher/releases/tag/v1.18.1",
   "published_at": "2026-12-12",
-  "notes": "联机页新增 EasyTier 一键邀请码组网（免费免实名，房主开房生成邀请码、好友粘贴加入，可一键写入 servers.dat，首次需管理员创建虚拟网卡）；GitHub Actions 新增 Intel Mac(x64) 构建，与 Apple Silicon 双架构覆盖。",
+  "notes": "修复 EasyTier 一键开房因多节点 -e 参数重复导致的退出码 2（改用 -p/--peers）；开房失败弹窗透传 EasyTier 真实日志；修正管理员重启参数。联机需管理员权限创建虚拟网卡。",
   "download": {
     "name": "MCLite-v2.exe",
-    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.18.0/MCLite-v2.exe",
-    "size": 20623855,
-    "sha256": "b9785ba3c535d9fb39040e5c5b3f0d803ab7c67d56489488a2fb431396f6caae"
+    "url": "https://github.com/lingpanrui/mc-lite-launcher/releases/download/v1.18.1/MCLite-v2.exe",
+    "size": 20624694,
+    "sha256": "8e1c23f4502c3f3da3c070f441cb5f0e49cbceb2ebf84bbe609e5e26f46d9d63"
   }
 }
