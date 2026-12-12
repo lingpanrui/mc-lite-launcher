@@ -163,13 +163,17 @@ def _base_args(core_exe, network_name, network_secret, peers, extra):
     args = [core_exe,
             "--network-name", network_name,
             "--network-secret", network_secret]
-    for p in (peers or DEFAULT_PEERS):
-        args += ["-e", p]
+    peer_list = list(peers or DEFAULT_PEERS)
+    # EasyTier v2.6.4：-e/--external-node 仅允许出现一次（公共发现节点）；
+    # 多个初始对等节点必须用 -p/--peers（多值），否则 clap 以退出码 2 拒绝。
+    if peer_list:
+        args += ["-p"] + peer_list
     args += extra
     return args
 
 
 def _spawn(args, on_line):
+    import collections
     flags = 0x08000000 if sys.platform.startswith("win") else 0  # CREATE_NO_WINDOW
     proc = subprocess.Popen(
         args,
@@ -177,18 +181,29 @@ def _spawn(args, on_line):
         text=True, encoding="utf-8", errors="replace", creationflags=flags,
         cwd=os.path.dirname(args[0]),
     )
+    logs = collections.deque(maxlen=80)
+    proc.et_logs = logs
 
     def reader():
         try:
             for line in proc.stdout:
                 line = line.rstrip()
-                if line and on_line:
-                    on_line(line)
+                if line:
+                    logs.append(line)
+                    if on_line:
+                        on_line(line)
         except Exception:
             pass
 
     threading.Thread(target=reader, daemon=True).start()
     return proc
+
+
+def _tail_logs(proc, n=14):
+    try:
+        return "\n".join(list(getattr(proc, "et_logs", []))[-n:])
+    except Exception:
+        return ""
 
 
 def start_host(host_port=25565, peers=None, on_line=None, on_ready=None, on_error=None):
@@ -213,7 +228,10 @@ def start_host(host_port=25565, peers=None, on_line=None, on_ready=None, on_erro
         while time.time() < deadline:
             if proc.poll() is not None:
                 if on_error:
-                    on_error("EasyTier 进程已退出（退出码 %s），常见原因：未以管理员运行、虚拟网卡创建失败或公共节点不可达。" % proc.returncode)
+                    tail = _tail_logs(proc)
+                    detail = ("\n\n最近输出：\n" + tail) if tail else ""
+                    on_error("EasyTier 进程已退出（退出码 %s），常见原因：未以管理员运行、虚拟网卡创建失败、公共节点不可达或参数错误。%s"
+                             % (proc.returncode, detail))
                 return
             ip = query_self_ip()
             if ip:
@@ -247,7 +265,10 @@ def start_join(invite_code, peers=None, on_line=None, on_ready=None, on_error=No
         while time.time() < deadline:
             if proc.poll() is not None:
                 if on_error:
-                    on_error("EasyTier 进程已退出（退出码 %s），请检查邀请码、网络或管理员权限。" % proc.returncode)
+                    tail = _tail_logs(proc)
+                    detail = ("\n\n最近输出：\n" + tail) if tail else ""
+                    on_error("EasyTier 进程已退出（退出码 %s），请检查邀请码、网络、管理员权限或参数。%s"
+                             % (proc.returncode, detail))
                 return
             if query_self_ip():
                 break
@@ -303,7 +324,13 @@ def admin_restart():
         return False
     try:
         import ctypes
-        params = " ".join('"%s"' % a for a in sys.argv)
+        # 打包后 sys.executable 即 exe 本身，参数只取 argv[1:]；
+        # 源码运行时 sys.executable 是 python.exe，需把脚本路径 argv[0] 一并传入。
+        if getattr(sys, "frozen", False):
+            args = sys.argv[1:]
+        else:
+            args = sys.argv
+        params = " ".join('"%s"' % a for a in args)
         rc = ctypes.windll.shell32.ShellExecuteW(
             None, "runas", sys.executable, params, None, 1)
         return rc > 32
